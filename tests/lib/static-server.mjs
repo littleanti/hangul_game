@@ -33,7 +33,7 @@ const TYPES = {
  * @param {string} rootDir folder to serve
  * @param {number} [port] 0 picks a free port
  * @returns {Promise<{ url: string, port: number, misses: string[], close: () => Promise<void> }>}
- *   `misses` collects the URL path of every request answered with 404.
+ *   `misses` collects the URL path of every request that was refused or not found (400, 403, 404).
  */
 export async function serve(rootDir, port = 0) {
   const root = path.resolve(rootDir);
@@ -44,13 +44,14 @@ export async function serve(rootDir, port = 0) {
     try {
       rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     } catch {
+      misses.push(req.url);
       res.writeHead(400); res.end(); return;
     }
     let file = path.join(root, rel);
-    if (file !== root && !file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
+    if (file !== root && !file.startsWith(root + path.sep)) { misses.push(rel); res.writeHead(403); res.end(); return; }
     try {
       if ((await stat(file)).isDirectory()) {
-        if (!rel.endsWith('/')) { res.writeHead(301, { Location: rel + '/' }); res.end(); return; }
+        if (!rel.endsWith('/')) { res.writeHead(301, { Location: encodeURI(rel) + '/' }); res.end(); return; }
         file = path.join(file, 'index.html');
       }
       const body = await readFile(file);
