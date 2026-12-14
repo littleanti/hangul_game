@@ -5,7 +5,7 @@
  * 여기서 export — DOM 의존 없음, 단독 import 가능.
  */
 
-import { DEFAULT_SETTINGS, SCAFFOLD_FADE_RATIO } from './config.js';
+import { DEFAULT_SETTINGS, SCAFFOLD_FADE_RATIO, L0_REVEAL_DEFAULT } from './config.js';
 import { VOWELS, LEVEL0_ROUNDS } from '../data/vowels.js';
 
 function initialGame() {
@@ -82,4 +82,16 @@ export function buildLevel1Queue(count) {
  */
 export function getScaffoldLevel(idx, total) {
   return idx >= Math.floor(total * SCAFFOLD_FADE_RATIO) ? 1 : 0;
+}
+
+/**
+ * Level 0 글자 보여주기 문항 수 산출 (TRD §9.5) — 설정값 l0RevealCount를 0 ~ total로 보정
+ * 손상된 저장값(음수·비정수·비숫자)은 기본값으로 대체. idx < 반환값이면 글자 표시, 이후는 음성 전용.
+ * @param {*} value state.settings.l0RevealCount
+ * @param {number} total 이번 세션 Level 0 문항 수
+ * @returns {number}
+ */
+export function getL0RevealCount(value, total) {
+  const n = Number.isInteger(value) && value >= 0 ? value : L0_REVEAL_DEFAULT;
+  return Math.min(n, total);
 }

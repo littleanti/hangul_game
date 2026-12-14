@@ -4,9 +4,9 @@
  * 정답 800ms 후 다음 문항, 오답 1200ms 후 재시도 허용.
  */
 
-import { state, buildLevel0Questions } from './state.js';
+import { state, buildLevel0Questions, getL0RevealCount } from './state.js';
 import { VOWEL_BY_ID } from '../data/vowels.js';
-import { FEEDBACK_DELAY_CORRECT, FEEDBACK_DELAY_WRONG, L0_AUDIO_ONLY_RATIO } from './config.js';
+import { FEEDBACK_DELAY_CORRECT, FEEDBACK_DELAY_WRONG } from './config.js';
 import { speak, TTS_AVAILABLE } from './tts.js';
 import { playCorrect, playWrong } from './sound.js';
 import { goTo, updateHud } from './ui.js';
@@ -42,11 +42,11 @@ export function renderQuestion(idx) {
   updateHud(`${idx + 1} / ${g.l0Questions.length}`, HUD_LABEL, g.l0Correct);
 
   const card = document.getElementById('l0-card');
-  // ----- 음성 전용 페이딩 (TRD §9.5): 후반 ⌈N/2⌉ 문항은 글자 숨김 — 청각 단서만 -----
-  // 시작 인덱스 = ⌊N/2⌋ — 5문항이면 idx 2~4(3문항), 10문항이면 idx 5~9가 음성 전용.
+  // ----- 음성 전용 페이딩 (TRD §9.5): 첫 X문항만 글자 표시, 나머지는 글자 숨김 — 청각 단서만 -----
+  // X = 설정 l0RevealCount (기본 2) — 5문항·X=2면 idx 2~4(3문항)가 음성 전용, X=0이면 전 문항 음성 전용.
   // TTS fallback: speak()의 가드(TTS_AVAILABLE && ttsEnabled)와 동일 조건을 문항마다 재평가.
   // 소리 단서가 불가능하면 모든 문항에서 글자 표시 — 게임이 풀 수 없는 상태 방지.
-  const audioOnlyStart = Math.floor(g.l0Questions.length * L0_AUDIO_ONLY_RATIO);
+  const audioOnlyStart = getL0RevealCount(state.settings.l0RevealCount, g.l0Questions.length);
   const audioOnly = idx >= audioOnlyStart && TTS_AVAILABLE && state.settings.ttsEnabled;
   if (audioOnly) {
     card.textContent = '?';

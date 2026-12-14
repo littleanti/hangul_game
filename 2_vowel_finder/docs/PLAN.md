@@ -198,6 +198,21 @@
 
 ---
 
+## M8 — Level 0 글자 보여주기 문항 수 설정
+
+> Level 0 음성 전용 페이딩의 전환 지점을 고정 ⌊N/2⌋에서 설정값 X(`l0RevealCount`, 0 ~ vowelCount, 기본 2)로 변경 — 첫 X문항만 글자 표시, 나머지는 ? + 소리만. (PRD §6.1·§7.2, TRD §3.2·§3.3·§8.1·§9.5·§12)
+
+- [x] `src/js/config.js` — `L0_AUDIO_ONLY_RATIO` 제거, `L0_REVEAL_DEFAULT = 2` + `DEFAULT_SETTINGS.l0RevealCount` 추가
+- [x] `src/js/state.js` — `getL0RevealCount(value, total)` 보정 함수 (손상값 → 기본 2, 상한 = 문항 수)
+- [x] `src/js/level0.js` — `audioOnlyStart = getL0RevealCount(l0RevealCount, 문항 수)`, TTS fallback 가드 유지
+- [x] `index.html` + `src/js/settings.js` + `src/css/components.css` — 글자 보여주기 스테퍼(`− X개 +`, 48dp) + 상황별 안내 문구, 탭 즉시 저장, 경계 버튼 disabled
+- [x] 소리 찾기 문항 수 10→5 전환 시 X를 문항 수로 보정 (`selectCount`)
+- [x] 구버전 저장값(l0RevealCount 없음) → 머지 보정으로 기본 2 적용
+- [x] `sw.js` — `CACHE_VERSION` v2 → v3
+- [x] 브라우저 검증 — X=3/0/5(5문항), X=7(10문항), TTS OFF, 구버전·손상 저장값
+
+---
+
 ## 디자인 일관성 체크리스트
 
 > 공용 화면(홈·설정·리더보드·완료)이 `1_chosung_quiz`와 픽셀 단위로 일치하는지 구현 완료 후 검증한다.

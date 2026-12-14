@@ -86,6 +86,27 @@
   box-shadow: 0 3px 0 var(--mint-dark);
 }
 
+/* ----- 스테퍼 (− 값 +) — 설정 수치 조절, 칩 스타일 재사용 ----- */
+.stepper { display: flex; align-items: center; gap: 12px; }
+
+.stepper-btn {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0;
+  font-family: 'Jua', sans-serif;
+  font-size: 1.4rem;
+  line-height: 1;
+}
+.stepper-btn:disabled { opacity: 0.35; cursor: default; transform: none; }
+
+.stepper-value {
+  min-width: 3.5em;
+  text-align: center;
+  font-family: 'Jua', sans-serif;
+  font-size: 1.2rem;
+  color: var(--navy);
+}
+
 /* ----- 토글 스위치 ----- */
 .toggle-row {
   display: flex;

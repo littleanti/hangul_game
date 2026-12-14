@@ -75,6 +75,16 @@
     </div>
 
     <div class="settings-section">
+      <div class="section-label">👀 글자 보여주기 (소리 찾기)</div>
+      <div class="stepper">
+        <button class="chip stepper-btn" id="reveal-minus" onclick="stepRevealCount(-1)" aria-label="글자 보여줄 문제 줄이기">−</button>
+        <span class="stepper-value" id="reveal-value" aria-live="polite">2개</span>
+        <button class="chip stepper-btn" id="reveal-plus" onclick="stepRevealCount(1)" aria-label="글자 보여줄 문제 늘리기">+</button>
+      </div>
+      <div class="section-hint" id="reveal-hint">처음 2문제는 글자가 보이고, 나머지 3문제는 ?만 보이고 소리로 찾아요</div>
+    </div>
+
+    <div class="settings-section">
       <div class="section-label">📏 난이도 (모양 나누기)</div>
       <div class="chip-row" id="l1-count-chips">
         <button class="chip active" data-count="5" onclick="selectL1Count(5)">5개</button>
