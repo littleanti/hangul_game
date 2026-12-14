@@ -61,8 +61,14 @@ async function contentVersion(urls) {
   const hash = createHash('sha256');
   hash.update(makeSw('', urls));               // SW 코드 자체가 바뀌어도 버전이 바뀐다
   for (const u of urls) {
-    const text = await fs.readFile(path.join(ROOT, u === './' ? 'index.html' : u), 'utf8');
-    hash.update(u + '\0' + text.replace(/\r\n/g, '\n') + '\0');
+    const file = path.join(ROOT, u === './' ? 'index.html' : u);
+    hash.update(u + '\0');
+    if (/\.(html|js|mjs|css|json|svg|webmanifest)$/.test(file)) {
+      hash.update((await fs.readFile(file, 'utf8')).replace(/\r\n/g, '\n'));
+    } else {
+      hash.update(await fs.readFile(file));     // PNG 등 바이너리는 그대로
+    }
+    hash.update('\0');
   }
   return hash.digest('hex').slice(0, 10);
 }
@@ -175,8 +181,13 @@ async function main() {
   const { HANJA_IDS } = await import(hanjaUrl);
   const { STAGE_IDS } = await import(stagesUrl);
 
+  // 아이콘도 cache-first로 서빙되므로 프리캐시(=해시 대상)에 넣는다 — 아이콘만 바뀌어도 캐시가 갱신되도록
+  const iconDir = path.join(ROOT, 'src', 'assets', 'icons');
+  const icons = (await fs.readdir(iconDir).catch(() => [])).sort().map(f => `src/assets/icons/${f}`);
+
   const urls = [
     ...STATIC_ASSETS,
+    ...icons,
     ...STAGE_IDS.map(id => `src/assets/stages/${id}.svg`),
     ...HANJA_IDS.map(id => `src/assets/hanja/${id}.json`),
   ];

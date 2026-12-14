@@ -67,7 +67,8 @@ self.addEventListener('activate', (ev) => {
     caches.keys().then((names) => {
       return Promise.all(
         names
-          .filter((name) => name !== CACHE_VERSION)
+          // 같은 도메인의 다른 게임 캐시는 지우지 않는다 — 이 게임의 옛 캐시만
+          .filter((name) => name.startsWith('literacy-decoder-') && name !== CACHE_VERSION)
           .map((name) => caches.delete(name))
       );
     })

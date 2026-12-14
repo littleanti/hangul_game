@@ -59,7 +59,8 @@ self.addEventListener('activate', e => {
     caches.keys().then(keys =>
       Promise.all(
         keys
-          .filter(k => k !== CACHE_VERSION)
+          // 같은 도메인의 다른 게임 캐시는 지우지 않는다 — 이 게임의 옛 캐시만
+          .filter(k => k.startsWith('2_vowel_finder-') && k !== CACHE_VERSION)
           .map(k => caches.delete(k))
       )
     )

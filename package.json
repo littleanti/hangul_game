@@ -4,7 +4,7 @@
   "description": "Test tooling for the hangul_games monorepo. The games themselves have no build step.",
   "scripts": {
     "test": "npm run test:data && npm run test:smoke && npm run test:crossword && npm run test:vocabulary-tree && npm run test:literacy-decoder",
-    "test:data": "node 6_morpheme_detective/scripts/validate-data.js && node 7_reverse_root/scripts/validate-data.mjs && node 8_vocabulary_tree/tools/validate-data.js && node 8_vocabulary_tree/tools/test-srl.js && node 9_sentence_clue_garden/tools/validate-sentences.mjs",
+    "test:data": "node tests/check-sw-scope.mjs && node 6_morpheme_detective/scripts/validate-data.js && node 7_reverse_root/scripts/validate-data.mjs && node 8_vocabulary_tree/tools/validate-data.js && node 8_vocabulary_tree/tools/test-srl.js && node 9_sentence_clue_garden/tools/validate-sentences.mjs",
     "test:smoke": "node tests/smoke.mjs",
     "test:crossword": "node 12_four-character_idiom_crossword/tests/run.mjs",
     "test:vocabulary-tree": "node 8_vocabulary_tree/tools/web-verify.mjs",

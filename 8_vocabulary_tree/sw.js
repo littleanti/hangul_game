@@ -75,7 +75,8 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((name) => {
-          if (name !== CACHE_NAME) {
+          // 같은 도메인의 다른 게임 캐시는 지우지 않는다 — 이 게임의 옛 캐시만
+          if (name.startsWith('vt-cache-') && name !== CACHE_NAME) {
             return caches.delete(name);
           }
         })
