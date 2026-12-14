@@ -172,6 +172,13 @@
 - 인접 단계의 AGENTS.md를 함께 읽어 데이터/컴포넌트 호환성 확보
 - **모바일/태블릿 실기기 테스트 필수** — Chrome DevTools 에뮬레이터만으로는 부족
 
+### Tests / CI
+- 저장소 루트에서 `npm install && npx playwright install chromium`(최초 1회) 후 `npm test`. push·PR마다 `.github/workflows/test.yml`이 같은 테스트를 돌린다. 배포 워크플로(`deploy.yml`)와는 별개라 테스트가 실패해도 배포는 진행된다
+- `npm run test:data` — 6·7·8·9단계 데이터 검증 + 8단계 SRL 단위 테스트 (브라우저 불필요)
+- `npm run test:smoke` — 런처와 12개 게임이 스크립트 오류·누락 파일 없이 열리고 서비스 워커 설치가 끝나는지 확인 (`tests/smoke.mjs`). 파일을 추가·삭제하고 `sw.js` 프리캐시 목록을 안 맞춘 경우를 여기서 잡는다. 게임을 플레이하지는 않는다
+- `npm run test:crossword` · `test:vocabulary-tree` · `test:literacy-decoder` — 12·8·10단계 브라우저 시나리오
+- 새 테스트는 공용 정적 서버 `tests/lib/static-server.mjs`를 쓰고, 루트 `package.json`의 scripts와 워크플로에 한 줄씩 추가한다
+
 ### Adding New Stages or Variants
 - 본 7단계 사이에 마이크로 단계가 필요하면 `2.5_xxx`, `3.5_xxx` 식의 명명 권장 (정렬 유지)
 - 동일 단계 변형은 `2a_`, `2b_` 형식

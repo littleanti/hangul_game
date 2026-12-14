@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Web bot 자동 검증 — Playwright headless로 핵심 사용자 시나리오 검증
-// 실행: node tools/web-verify.mjs
+// 실행: node tools/web-verify.mjs   (저장소 루트에서는 npm run test:vocabulary-tree)
 //
 // PRD: .omc/prd.json US-001 ~ US-007
 
 import { chromium, firefox, webkit } from 'playwright';
-import { spawn } from 'node:child_process';
+import { serve } from '../../tests/lib/static-server.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -16,8 +16,7 @@ const BROWSERS = { chromium, firefox, webkit };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(__dirname, '..');
-const PORT = 4325;
-const BASE = `http://localhost:${PORT}`;
+let BASE = '';   // startServer()가 채운다 (빈 포트 사용)
 const LOG_PATH = resolve(PROJECT_ROOT, 'tools/web-verify.log');
 
 const results = [];
@@ -29,33 +28,16 @@ function check(id, name, ok, detail = '') {
   else    { failed++; console.log(`  ✘ ${id} ${name}${detail ? '  — ' + detail : ''}`); }
 }
 
+// 정적 서버는 저장소 공용 테스트 서버를 쓴다 (npx 다운로드 없이 어느 OS에서나 동작)
 async function startServer() {
-  console.log(`▶ Starting npx serve on :${PORT}...`);
-  const proc = spawn('npx', ['-y', 'serve', '.', '-l', String(PORT)], {
-    cwd: PROJECT_ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  // Wait for "Accepting connections" or up to 10s
-  await new Promise((resolve, reject) => {
-    let buf = '';
-    const t = setTimeout(() => reject(new Error('serve timeout')), 12000);
-    proc.stdout.on('data', d => { buf += d.toString(); if (buf.includes('Accepting connections') || buf.includes('Local')) { clearTimeout(t); resolve(); } });
-    proc.stderr.on('data', d => { buf += d.toString(); });
-    proc.on('error', reject);
-  });
-  // probe
-  for (let i = 0; i < 10; i++) {
-    try {
-      const r = await fetch(BASE + '/');
-      if (r.ok) break;
-    } catch {}
-    await sleep(300);
-  }
-  return proc;
+  const server = await serve(PROJECT_ROOT);
+  BASE = server.url.replace(/\/$/, '');
+  console.log(`▶ Serving ${PROJECT_ROOT} on ${BASE}`);
+  return server;
 }
 
-function stopServer(proc) {
-  try { proc.kill('SIGTERM'); } catch {}
+async function stopServer(server) {
+  try { await server?.close(); } catch {}
 }
 
 async function main() {
@@ -117,6 +99,7 @@ async function main() {
     check('US-006', 'manifest.theme_color == #FF7757', manifestRes.theme === '#FF7757');
     const swRes = await page.evaluate(async () => {
       const r = await fetch('./sw.js');
+      await r.text();   // 본문까지 읽는다 — 안 읽고 두면 reload 때 요청이 취소되어 네트워크 실패로 잡힌다
       return { ok: r.ok, status: r.status };
     });
     check('US-006', 'sw.js 200', swRes.ok && swRes.status === 200);
@@ -305,8 +288,8 @@ async function main() {
     });
     check('US-003', "ov-g transform 형식 matrix(...)", /^matrix\(/.test(camTransform), `transform='${camTransform}'`);
 
-    // ============ US-005 학부모 PIN ============
-    console.log('\n=== US-005 학부모 대시보드 PIN ===');
+    // ============ US-005 학습 기록(대시보드) ============
+    console.log('\n=== US-005 학습 기록(대시보드) ===');
     // 홈으로
     await page.evaluate(() => document.querySelectorAll('.screen').forEach(s => s.classList.remove('active')));
     await page.evaluate(() => document.getElementById('screen-splash').classList.add('active'));
@@ -314,48 +297,13 @@ async function main() {
     await page.waitForSelector('#screen-dashboard.active', { timeout: 4000 }).catch(() => {});
     const dashActive = await page.locator('#screen-dashboard.active').count() > 0;
     check('US-005', 'screen-dashboard.active', dashActive);
+    // PIN 잠금은 2026-06-02에 제거됨 (docs/PLAN.md M5) — 학습 기록은 바로 열리고 KPI가 보여야 한다
+    await page.waitForSelector('#screen-dashboard .kpi', { timeout: 4000 }).catch(() => {});
+    const kpiValues = await page.locator('#screen-dashboard .kpi-grid .kpi .value').allTextContents();
+    check('US-005', 'KPI 4개 렌더', kpiValues.length === 4, `values=${JSON.stringify(kpiValues)}`);
+    check('US-005', 'KPI 값이 숫자로 시작', kpiValues.length > 0 && kpiValues.every(v => /^\d/.test(v.trim())), `values=${JSON.stringify(kpiValues)}`);
     const pinPad = await page.locator('.pin-pad').count();
-    check('US-005', '.pin-pad 노출 (PIN 설정 화면)', pinPad > 0, `pad=${pinPad}`);
-
-    // 4자리 PIN 입력 시뮬레이션 — 키패드의 1,2,3,4 클릭
-    const enterPin = async () => {
-      for (const digit of ['1','2','3','4']) {
-        await page.click(`.pin-btn:has-text("${digit}")`);
-        await sleep(80);
-      }
-    };
-    await enterPin();
-    // 다음 단계 (confirm) — 한 번 더 입력
-    // 일부 구현체는 자동 진입; 없으면 확인 버튼 클릭
-    await sleep(300);
-    const stillPinSetup = await page.locator('.pin-pad').count() > 0;
-    if (stillPinSetup) {
-      // 다시 입력
-      await enterPin();
-      await sleep(300);
-    }
-    // pinHash 가 db.profile 에 저장됐는지 in-memory/IndexedDB 어디든 확인
-    const pinHashSaved = await page.evaluate(async () => {
-      // IndexedDB profile 테이블 직접 조회 시도
-      const dbName = 'vocabulary_tree';
-      return await new Promise((resolve) => {
-        try {
-          const req = indexedDB.open(dbName);
-          req.onsuccess = () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains('profile')) { resolve(null); return; }
-            const tx = db.transaction('profile', 'readonly');
-            const store = tx.objectStore('profile');
-            const get = store.get('pinHash');
-            get.onsuccess = () => resolve(get.result?.value || null);
-            get.onerror = () => resolve(null);
-          };
-          req.onerror = () => resolve(null);
-          req.onblocked = () => resolve(null);
-        } catch { resolve(null); }
-      });
-    });
-    check('US-005', 'pinHash 64자리 SHA-256 저장', typeof pinHashSaved === 'string' && /^[0-9a-f]{64}$/.test(pinHashSaved), `hash=${pinHashSaved?.slice(0, 16)}...`);
+    check('US-005', 'PIN 키패드 없음', pinPad === 0, `pad=${pinPad}`);
 
     // ============ US-004 학술 보스 ============
     console.log('\n=== US-004 학술 보스 ===');
@@ -436,7 +384,7 @@ async function main() {
     process.exitCode = 1;
   } finally {
     try { await browser?.close(); } catch {}
-    stopServer(serverProc);
+    await stopServer(serverProc);
     if (failed > 0) process.exitCode = 1;
   }
 }

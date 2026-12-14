@@ -51,6 +51,7 @@
 - 버퍼가 빈 상태의 Backspace만 `keydown`(`deleteAtCursor`)에서 처리하고, 나머지는 브라우저가 value를 지운 뒤 동기화된다
 
 ### Testing Requirements
+- 자동: 저장소 루트에서 `npm run test:crossword` — 키보드 방식 6종(음절 단위 조합·엄격 리셋·삼성식 단어 조합·iOS식 무조합·낱자 입력·조합 끊김)을 흉내 낸 시나리오(`tests/ime-scenarios.mjs`). IME 코드를 고치면 반드시 돌릴 것. 키보드를 흉내 낸 것이라 실기기 확인을 대신하지는 않는다
 - 데스크탑: Chrome에서 기본 동작 확인
 - 모바일: Samsung Galaxy (Chrome) + iOS Safari 양쪽 테스트 권장 — 받침 있는 글자(천·석·닭), 받침이 다음 글자로 넘어가는 경우(가나), Backspace
 - 모바일 로그 수집 필요 시 `log-server.js` 패턴 참고 (이전 디버깅 이력)

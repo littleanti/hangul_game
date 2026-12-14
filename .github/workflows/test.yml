@@ -1,0 +1,57 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install test tooling
+        run: npm ci
+
+      # Data validators and unit tests (stages 6, 7, 8, 9) — plain Node, no browser.
+      - name: Data validators and unit tests
+        run: npm run test:data
+
+      - name: Install Chromium
+        if: ${{ !cancelled() }}
+        run: npx playwright install --with-deps chromium
+
+      # Every game and the launcher load without script errors or missing files,
+      # and each service worker finishes installing.
+      - name: Smoke test (all games load)
+        if: ${{ !cancelled() }}
+        run: npm run test:smoke
+
+      - name: Stage 12 crossword — Korean keyboard scenarios
+        if: ${{ !cancelled() }}
+        run: npm run test:crossword
+
+      - name: Stage 8 vocabulary tree — user scenarios
+        if: ${{ !cancelled() }}
+        run: npm run test:vocabulary-tree
+
+      - name: Stage 10 literacy decoder — user scenarios
+        if: ${{ !cancelled() }}
+        run: npm run test:literacy-decoder

@@ -1,13 +1,16 @@
 // Headless E2E verification for literacy-decoder.
-// Run: LD_LIBRARY_PATH=/tmp/libs/extract/usr/lib/x86_64-linux-gnu node scripts/e2e-verify.mjs
+// Run: node scripts/e2e-verify.mjs   (from the repo root: npm run test:literacy-decoder)
 // Exits 0 if all stories pass, 1 otherwise. Prints PRD-style verdict.
+// Uses Playwright (Chromium) and the repo's shared test server; needs the root `npm install`.
 
-import puppeteer from 'puppeteer';
-import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { chromium } from 'playwright';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serve } from '../../tests/lib/static-server.mjs';
 
-const HOST = 'http://localhost:4326';
-const PRD_PATH = '.omc/prd.json';
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PRD_PATH = path.join(PROJECT_ROOT, '.omc/prd.json');   // optional local file; skipped when absent
 
 const results = {};
 
@@ -16,28 +19,9 @@ function mark(id, passes, detail) {
   console.log(`${passes ? '✅' : '❌'} ${id}: ${detail}`);
 }
 
-async function startServer() {
-  return new Promise((resolve, reject) => {
-    const proc = spawn('npx', ['-y', 'http-server', '.', '-p', '4326', '-s'], { stdio: 'pipe' });
-    let resolved = false;
-    proc.stdout.on('data', (b) => {
-      const s = b.toString();
-      if (!resolved && (s.includes('Available on:') || s.includes('Starting up') || s.includes('Hit CTRL'))) {
-        resolved = true;
-        setTimeout(() => resolve(proc), 800);
-      }
-    });
-    proc.stderr.on('data', (b) => process.stderr.write('[server] ' + b.toString()));
-    setTimeout(() => { if (!resolved) { resolved = true; resolve(proc); } }, 3500);
-    proc.on('error', reject);
-  });
-}
-
-const server = await startServer();
-const browser = await puppeteer.launch({
-  headless: 'new',
-  args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
-});
+const server = await serve(PROJECT_ROOT);
+const HOST = server.url.replace(/\/$/, '');
+const browser = await chromium.launch();
 
 try {
   const page = await browser.newPage();
@@ -51,10 +35,10 @@ try {
   page.on('requestfailed', (r) => failedReq.push({ url: r.url(), reason: r.failure()?.errorText }));
   page.on('response', (r) => responses.set(new URL(r.url()).pathname, r.status()));
 
-  await page.setViewport({ width: 412, height: 800 });
+  await page.setViewportSize({ width: 412, height: 800 });
 
   // ===== US-001: Bootstrap =====
-  const res = await page.goto(HOST + '/', { waitUntil: 'networkidle0', timeout: 20000 });
+  const res = await page.goto(HOST + '/', { waitUntil: 'networkidle', timeout: 20000 });
   const title = await page.title();
   await new Promise(r => setTimeout(r, 800));
   const usHttp = res?.status() === 200;
@@ -73,13 +57,14 @@ try {
     '/src/js/morpheme.js', '/src/js/end.js', '/src/js/tts.js', '/src/js/boss.js',
     '/src/js/dashboard.js', '/src/js/composition.js', '/src/js/install-prompt.js',
     '/src/data/hanja.js', '/src/data/idioms.js',
-    '/manifest.json', '/favicon.svg',
   ];
-  const lazyExpected = ['/src/data/corpus/manifest.json', '/src/data/corpus/grade5.json'];
+  // manifest/favicon are fetched by the browser itself and do not show up as page responses in
+  // headless Chromium, so ask for them explicitly together with the lazily loaded corpus.
+  const lazyExpected = ['/manifest.json', '/favicon.svg', '/src/data/corpus/manifest.json', '/src/data/corpus/grade5.json'];
   const lazyChecks = await page.evaluate(async (paths) => {
     const out = [];
     for (const p of paths) {
-      try { const r = await fetch(p); out.push({ p, status: r.status }); }
+      try { const r = await fetch(p); await r.arrayBuffer(); out.push({ p, status: r.status }); }
       catch (e) { out.push({ p, error: e.message }); }
     }
     return out;
@@ -104,29 +89,25 @@ try {
   const startUI = await page.evaluate(() => {
     const ss = document.getElementById('start-screen');
     const h1 = ss?.querySelector('h1')?.textContent || '';
-    const g5 = document.getElementById('grade5-btn');
-    const g6 = document.getElementById('grade6-btn');
     const playBtn = document.getElementById('start-play-btn');
     const summary = document.getElementById('start-progress-summary');
     return {
       active: ss?.classList.contains('active'),
       h1,
-      g5Visible: g5 && g5.offsetParent !== null,
-      g6Visible: g6 && g6.offsetParent !== null,
-      activeChip: g5?.classList.contains('active') || g6?.classList.contains('active'),
+      // 학년(5/6) 선택은 2026-06-02 통합 모드로 바뀌며 제거됨 (docs/PLAN.md) — 버튼이 다시 생기지 않았는지만 본다
+      gradeButtons: document.querySelectorAll('#grade5-btn, #grade6-btn').length,
       playEnabled: playBtn && !playBtn.disabled,
       summaryText: summary?.textContent || '',
     };
   });
   mark('US-003',
-    startUI.active && startUI.h1.includes('문해력 해독기') &&
-    startUI.g5Visible && startUI.g6Visible && startUI.activeChip &&
+    startUI.active && startUI.h1.includes('문해력 해독기') && startUI.gradeButtons === 0 &&
     startUI.playEnabled && startUI.summaryText.includes('학습한 한자'),
     JSON.stringify(startUI));
 
   // ===== US-004: Core loop =====
   await page.click('#start-play-btn');
-  await page.waitForFunction(() => document.getElementById('read-screen')?.classList.contains('active'), { timeout: 5000 });
+  await page.waitForFunction(() => document.getElementById('read-screen')?.classList.contains('active'), null, { timeout: 5000 });
 
   // Wait for state.session.blanks to be populated before reading it (defensive against lazy init)
   await page.waitForFunction(async () => {
@@ -134,7 +115,7 @@ try {
       const mod = await import('./src/js/state.js');
       return Array.isArray(mod.state?.session?.blanks) && mod.state.session.blanks.length > 0;
     } catch { return false; }
-  }, { timeout: 5000 });
+  }, null, { timeout: 5000 });
 
   const readMeta = await page.evaluate(() => ({
     title: document.getElementById('read-title')?.textContent || '',
@@ -216,7 +197,7 @@ try {
   await page.evaluate(() => document.querySelector('.modal-overlay')?.click());
   await new Promise(r => setTimeout(r, 300));
   await page.evaluate(() => document.getElementById('read-next-btn')?.click());
-  await page.waitForFunction(() => document.getElementById('end-screen')?.classList.contains('active'), { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => document.getElementById('end-screen')?.classList.contains('active'), null, { timeout: 5000 }).catch(() => {});
   await new Promise(r => setTimeout(r, 500));
   const endMeta = await page.evaluate(() => {
     const endActive = document.getElementById('end-screen')?.classList.contains('active');
@@ -292,16 +273,18 @@ try {
   pageErrs.slice(0, 5).forEach(e => console.log('  - ' + e));
 } finally {
   await browser.close();
-  server.kill();
+  await server.close();
 }
 
-// Write results into prd.json
-const prd = JSON.parse(readFileSync(PRD_PATH, 'utf8'));
-for (const story of prd.stories) {
-  const r = results[story.id];
-  if (r) story.passes = r.passes;
+// Write results into prd.json when that local planning file exists (it is not in the repo)
+if (existsSync(PRD_PATH)) {
+  const prd = JSON.parse(readFileSync(PRD_PATH, 'utf8'));
+  for (const story of prd.stories) {
+    const r = results[story.id];
+    if (r) story.passes = r.passes;
+  }
+  writeFileSync(PRD_PATH, JSON.stringify(prd, null, 2) + '\n');
 }
-writeFileSync(PRD_PATH, JSON.stringify(prd, null, 2) + '\n');
 
 const passed = Object.values(results).every(r => r.passes);
 console.log('\n=== Verdict: ' + (passed ? '✅ ALL PASS' : '❌ SOME FAIL') + ' ===');
