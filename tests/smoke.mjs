@@ -7,6 +7,7 @@
 //   - no file the page (or its service worker) asks for is missing — including the manifest,
 //     its icons and the page's icon links, which headless Chromium does not request on its own,
 //   - every service worker the page registers finishes installing.
+//   - the page asks no outside server for anything except Google Fonts.
 // It does not play the games.
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -38,17 +39,25 @@ if (!launcherSlugs.length) {
 try {
   for (const target of targets) {
     const problems = [];
+    const outside = new Set();
     // A new context per page: its own storage, caches and service workers.
     const context = await browser.newContext({ viewport: { width: 412, height: 800 } });
     // Google Fonts requests are answered with an empty stub: the fonts are not needed here, and a service
-    // worker that precaches the font stylesheet can still install. Other outside requests (stage 8 imports
-    // Dexie from a CDN) go to the real network, as they do for players.
-    await context.route(url => /^fonts\.(googleapis|gstatic)\.com$/.test(url.hostname), route => route.fulfill({
-      status: 200,
-      headers: { 'access-control-allow-origin': '*' },
-      contentType: route.request().url().includes('gstatic') ? 'font/woff2' : 'text/css',
-      body: '',
-    }));
+    // worker that precaches the font stylesheet can still install. Any other request to an outside server
+    // is refused and reported: the games are meant to work offline, so libraries live in the game folder.
+    await context.route(url => !url.href.startsWith(server.url), route => {
+      const url = new URL(route.request().url());
+      if (/^fonts\.(googleapis|gstatic)\.com$/.test(url.hostname)) {
+        return route.fulfill({
+          status: 200,
+          headers: { 'access-control-allow-origin': '*' },
+          contentType: url.hostname.includes('gstatic') ? 'font/woff2' : 'text/css',
+          body: '',
+        });
+      }
+      if (/^https?:$/.test(url.protocol)) outside.add(url.origin + url.pathname);
+      return route.abort();
+    });
     // Remember service worker registrations the page asks for. A registration whose install fails is
     // discarded by the browser, so looking for one afterwards would miss exactly the broken case.
     await context.addInitScript(() => {
@@ -125,6 +134,7 @@ try {
       });
       if (sw !== 'none' && sw !== 'active') problems.push(`service worker: ${sw} (is a precached file missing?)`);
 
+      outside.forEach(u => problems.push('request to an outside server: ' + u));
       const misses = server.misses.slice(missesBefore).filter(m => !IGNORED_MISSES.has(m));
       [...new Set(misses)].forEach(m => problems.push('missing file: ' + m));
       console.log(`${problems.length ? 'FAIL' : 'ok  '} ${target.name}${sw === 'active' ? ' (service worker installed)' : ''}`);

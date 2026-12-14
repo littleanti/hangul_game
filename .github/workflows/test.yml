@@ -1,18 +1,19 @@
 name: Tests
 
+# Runs on pull requests and on demand. deploy.yml also calls it (with upload-site) so that a push to
+# main is generated, tested and packaged in one job — the files that were tested are the files deployed.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      upload-site:
+        description: Package the tested tree as the GitHub Pages artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: tests-${{ github.ref }}
-  # Keep every push to main tested; only a pull request's older runs are replaced by newer ones.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -31,8 +32,15 @@ jobs:
       - name: Install test tooling
         run: npm ci
 
+      # Stage 6 generates its data files and its service worker (cache name = hash of the cached files).
+      # Generate before testing so the tests see what will be deployed. A failure here stops the run.
+      - name: Generate stage 6 files
+        working-directory: 6_morpheme_detective
+        run: npm ci && npm run gen-all
+
       # Data validators and unit tests (stages 6, 7, 8, 9) — plain Node, no browser.
       - name: Data validators and unit tests
+        if: ${{ !cancelled() }}
         run: npm run test:data
 
       - name: Install Chromium
@@ -56,3 +64,27 @@ jobs:
       - name: Stage 10 literacy decoder — user scenarios
         if: ${{ !cancelled() }}
         run: npm run test:literacy-decoder
+
+      # Only when called by deploy.yml, and only if every step above passed.
+      # Dev/build artifacts are left out so node_modules is never published.
+      - name: Stage _site (exclude node_modules and tooling dirs)
+        if: ${{ inputs.upload-site && success() }}
+        run: |
+          mkdir -p _site
+          rsync -a \
+            --exclude='_site' \
+            --exclude='node_modules' \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='.omc' \
+            --exclude='.codex' \
+            --exclude='.vscode' \
+            --exclude='*.log' \
+            ./ _site/
+          touch _site/.nojekyll
+
+      - name: Upload Pages artifact
+        if: ${{ inputs.upload-site && success() }}
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site

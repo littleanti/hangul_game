@@ -35,7 +35,7 @@
 | `gen-hanja-json.mjs` | `hanja.js` → `src/assets/hanja/{id}.json` 100개 (placeholder 3-step path) |
 | `gen-vocab.mjs` | `hanja.js` + `stages.js` → `src/data/vocab.js` (429 어휘 자동 매핑) |
 | `gen-stage-svg.mjs` | `stages.js` → `src/assets/stages/{id}.svg` 10장 (grid placeholder) |
-| `gen-sw.mjs` | 자산 list 동기화 + cache version bump → `service-worker.js` |
+| `gen-sw.mjs` | 자산 list 동기화 + 캐시 이름 갱신 → `service-worker.js`. 캐시 이름은 프리캐시 파일 내용의 해시라 내용이 같으면 결과도 같다(멱등) |
 | `gen-icons.mjs` | PWA PNG 아이콘 (sharp) — `icon-192.png` / `icon-512.png` / `apple-touch-icon.png` |
 | `validate-data.js` | 한자/어휘/스테이지 교차 검증 (`npm run validate`, 오류 0 / 경고 0 유지) |
 

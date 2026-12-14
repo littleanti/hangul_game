@@ -1,7 +1,7 @@
 // Service Worker — PWA cache-first strategy with network fallback
 // Precache core assets at install; skipWaiting + clients.claim for immediate activation
 
-const CACHE_NAME = 'vt-cache-v4';
+const CACHE_NAME = 'vt-cache-v5';
 
 const PRECACHE_URLS = [
   './',
@@ -26,6 +26,7 @@ const PRECACHE_URLS = [
   './src/js/state.js',
   './src/js/utils.js',
   './src/js/db.js',
+  './src/vendor/dexie.min.mjs',
   './src/js/notify.js',
   './src/js/tts.js',
   './src/js/curriculum.js',

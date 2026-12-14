@@ -17,53 +17,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Generate stage 6, run every test, then package the site (see test.yml).
+  # If a test fails, no artifact is uploaded and the deploy job below does not run.
   build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      # Game 4 (morpheme_detective) has a build step that generates icons / SW.
-      # Wrapped so it never hard-fails the deploy: missing scripts are skipped
-      # (--if-present) and the whole step is best-effort (|| true).
-      - name: Build morpheme_detective (단계 6)
-        run: |
-          (
-            cd 6_morpheme_detective \
-              && npm ci \
-              && npm run gen-all --if-present
-          ) || true
-
-      # Stage a clean publish dir, excluding dev/build artifacts so node_modules
-      # is never published. Trailing slash on ./ copies repo contents into _site.
-      - name: Stage _site (exclude node_modules and tooling dirs)
-        run: |
-          mkdir -p _site
-          rsync -a \
-            --exclude='node_modules' \
-            --exclude='.git' \
-            --exclude='.github' \
-            --exclude='.omc' \
-            --exclude='.codex' \
-            --exclude='.vscode' \
-            ./ _site/
-
-      # Disable Jekyll processing in the published artifact.
-      - name: Disable Jekyll (.nojekyll)
-        run: touch _site/.nojekyll
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
+    uses: ./.github/workflows/test.yml
+    with:
+      upload-site: true
 
   deploy:
     needs: build

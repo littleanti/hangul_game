@@ -25,7 +25,7 @@
 - TypeScript — v1 프로토타입 속도 우선 (P2에서 마이그레이션 검토)
 - D3.js 풀 임포트 — 필요 시 `d3-hierarchy`만 부분 임포트
 
-**예외**: Dexie.js는 ESM CDN 임포트(`https://esm.sh/dexie`) 사용 — IndexedDB 원시 API보다 안전하고 마이그레이션 용이.
+**예외**: Dexie.js 4.0.8을 `src/vendor/dexie.min.mjs`로 내장해 임포트 — IndexedDB 원시 API보다 안전하고 마이그레이션 용이. (예전에는 `https://esm.sh/dexie` CDN 임포트였으나, CDN이 안 닿으면 진행 기록이 저장되지 않는 in-memory 폴백으로 떨어져 내장으로 바꿈. 서비스 워커 프리캐시에 포함)
 
 ## 2. 아키텍처
 

@@ -1,9 +1,9 @@
-// IndexedDB 영속화 — Dexie (ESM CDN) + in-memory 폴백
+// IndexedDB 영속화 — Dexie (src/vendor에 내장, 외부 CDN 불필요) + in-memory 폴백
 // Private Browsing 등에서 IndexedDB 실패 시 in-memory만 사용 (세션 한정)
 
 let Dexie;
 try {
-  ({ default: Dexie } = await import('https://esm.sh/dexie@4.0.8'));
+  ({ default: Dexie } = await import('../vendor/dexie.min.mjs'));
 } catch (e) {
   console.warn('[db] Dexie 로드 실패, in-memory 폴백', e);
 }
