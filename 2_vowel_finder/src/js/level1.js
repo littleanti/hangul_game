@@ -2,15 +2,17 @@
  * Level 1 — 모음 형태 분류 (PRD §5·§7.3, TRD §9.2·§9.4)
  * 모음 카드 1장 → 세로형 통 / 가로형 통에 탭 또는 드래그로 분류.
  * 비계(scaffold) 0~1단계 (2단): 전반 ⌊N/2⌋ → 아이콘+레이블+예시, 후반 ⌈N/2⌉ → 아이콘+레이블.
+ * 음성 전용 페이딩 (TRD §9.6): 첫 X문항(l1RevealCount, 기본 전부)만 카드 글자 표시, 이후는 ? + 소리만.
  */
 
-import { state, buildLevel1Queue, getScaffoldLevel } from './state.js';
+import { state, buildLevel1Queue, getScaffoldLevel, getRevealCount } from './state.js';
 import {
   FEEDBACK_DELAY_CORRECT,
   FEEDBACK_DELAY_WRONG,
   SNAP_FEEDBACK_DELAY,
+  L1_REVEAL_DEFAULT,
 } from './config.js';
-import { speak } from './tts.js';
+import { speak, TTS_AVAILABLE } from './tts.js';
 import { playCorrect, playWrong } from './sound.js';
 import { goTo, updateHud } from './ui.js';
 import { initDrag, resetCard } from './drag.js';
@@ -47,8 +49,20 @@ export function renderBucketQuestion(idx) {
   updateHud(`${idx + 1} / ${g.l1Queue.length}`, HUD_LABEL, g.l1Correct);
 
   const card = document.getElementById('l1-card');
-  card.textContent = v.char;
-  card.setAttribute('aria-label', `${v.char} ${v.sound} 카드`);
+  // ----- 음성 전용 페이딩 (TRD §9.6): 첫 X문항만 글자 표시 — Level 0(§9.5)과 같은 규칙·fallback -----
+  // 글자를 숨기면 소리 → 모음 글자 인출 → 모양(세로/가로) 판단을 한 번에 요구 (상위 난이도, 기본 OFF)
+  // TTS 불가(설정 OFF·미지원)면 소리 단서가 없으므로 항상 글자 표시
+  const audioOnlyStart = getRevealCount(state.settings.l1RevealCount, g.l1Queue.length, L1_REVEAL_DEFAULT);
+  const audioOnly = idx >= audioOnlyStart && TTS_AVAILABLE && state.settings.ttsEnabled;
+  if (audioOnly) {
+    card.textContent = '?';
+    card.setAttribute('aria-label', '소리를 듣고 어느 통인지 골라요');
+    card.classList.add('audio-only');
+  } else {
+    card.textContent = v.char;
+    card.setAttribute('aria-label', `${v.char} ${v.sound} 카드`);
+    card.classList.remove('audio-only');
+  }
   card.classList.remove('correct', 'snapping', 'dragging');
   card.style.transform = '';
 
@@ -107,6 +121,12 @@ function judge(shape, viaDrag) {
     // ----- 정답 → 800ms 후 다음 문항 / 완료 시 드래그 온보딩 -----
     g.answered = true;
     if (firstTry) g.l1Correct += 1;
+    // 음성 전용 카드였다면 정답 시 글자 공개 — 소리·글자·모양 연결 재강화 (Level 0과 동일)
+    if (card.classList.contains('audio-only')) {
+      card.classList.remove('audio-only');
+      card.textContent = v.char;
+      card.setAttribute('aria-label', `${v.char} ${v.sound} 카드`);
+    }
     card.classList.add('correct');
     bucket.classList.add('correct');
     playCorrect();

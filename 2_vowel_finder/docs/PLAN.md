@@ -203,13 +203,36 @@
 > Level 0 음성 전용 페이딩의 전환 지점을 고정 ⌊N/2⌋에서 설정값 X(`l0RevealCount`, 0 ~ vowelCount, 기본 2)로 변경 — 첫 X문항만 글자 표시, 나머지는 ? + 소리만. (PRD §6.1·§7.2, TRD §3.2·§3.3·§8.1·§9.5·§12)
 
 - [x] `src/js/config.js` — `L0_AUDIO_ONLY_RATIO` 제거, `L0_REVEAL_DEFAULT = 2` + `DEFAULT_SETTINGS.l0RevealCount` 추가
-- [x] `src/js/state.js` — `getL0RevealCount(value, total)` 보정 함수 (손상값 → 기본 2, 상한 = 문항 수)
+- [x] `src/js/state.js` — `getL0RevealCount(value, total)` 보정 함수 (손상값 → 기본 2, 상한 = 문항 수) — ※ M9에서 `getRevealCount(value, total, fallback)`로 일반화
 - [x] `src/js/level0.js` — `audioOnlyStart = getL0RevealCount(l0RevealCount, 문항 수)`, TTS fallback 가드 유지
 - [x] `index.html` + `src/js/settings.js` + `src/css/components.css` — 글자 보여주기 스테퍼(`− X개 +`, 48dp) + 상황별 안내 문구, 탭 즉시 저장, 경계 버튼 disabled
-- [x] 소리 찾기 문항 수 10→5 전환 시 X를 문항 수로 보정 (`selectCount`)
+- [x] 소리 찾기 문항 수 10→5 전환 시 X를 문항 수로 보정 (`selectCount`) — ※ M9에서 저장값 유지 + 적용 시 상한으로 변경
 - [x] 구버전 저장값(l0RevealCount 없음) → 머지 보정으로 기본 2 적용
 - [x] `sw.js` — `CACHE_VERSION` v2 → v3
 - [x] 브라우저 검증 — X=3/0/5(5문항), X=7(10문항), TTS OFF, 구버전·손상 저장값
+
+---
+
+## M9 — 플레이 모드 분리 + 모양 나누기 음성 전용 페이딩
+
+> 시작 화면에서 소리 찾기 / 모양 나누기 / 모두 하기를 따로 플레이하고, 모양 나누기에도 첫 X문항만 글자를 보여주는 옵션(기본 OFF)을 추가. (PRD §5·§6.1·§7.3, TRD §2.1·§2.4·§3.2·§3.3·§8.1·§8.2·§9.6·§12)
+
+### 플레이 모드
+
+- [x] `index.html` + `src/css/screens.css` — 시작 화면 모드 버튼 3개, `1_chosung_quiz` `.level-label`·`.level-buttons`·`.level-btn` 규격 복제 (mint·yellow·coral, 모두 하기는 2열 전체 폭)
+- [x] `src/js/main.js` — `startGame(mode)`: 버튼 탭 즉시 시작, 인자 없으면 직전 모드(완료 화면 "다시 하기")
+- [x] `src/js/level0.js` — sound 모드면 Level 0 완료 후 `finishGame()`
+- [x] `src/js/result.js` 신설 — `finishGame()`·완료 화면을 onboarding.js에서 분리, 모드별 정답률·피드백
+- [x] `src/js/storage.js` — `calcStars` 미플레이 레벨(null) 조건 생략, 기록에 `mode` 저장
+- [x] `src/js/leaderboard.js` — 플레이한 레벨 막대만, 최고 기록은 평균 정답률 기준
+
+### 모양 나누기 음성 전용 페이딩
+
+- [x] `src/js/config.js` — `L1_REVEAL_DEFAULT = 10`(전부 표시) + `DEFAULT_SETTINGS.l1RevealCount`
+- [x] `src/js/level1.js` — X 이후 ? 카드, 정답 시 글자 공개, TTS fallback
+- [x] `index.html` + `src/js/settings.js` — "글자 보여주기 (모양 나누기)" 스테퍼, 두 스테퍼 공용 로직
+- [x] `sw.js` — `result.js` 프리캐시 추가, `CACHE_VERSION` v3 → v4
+- [x] 브라우저 검증 — 3개 모드 흐름·다시 하기·별점·리더보드, Level 1 X=2(오답 포함), 콘솔 오류 없음
 
 ---
 

@@ -1,15 +1,23 @@
 /**
- * 설정 화면 (M3·M7, TRD §2.3 — state.js·storage.js 의존)
- * TTS·효과음 토글 + 난이도 칩(vowelCount 5/10, l1Count 5/10) + 글자 보여주기 스테퍼(l0RevealCount) 바인딩.
+ * 설정 화면 (M3·M7·M8·M9, TRD §2.3 — state.js·storage.js 의존)
+ * TTS·효과음 토글 + 난이도 칩(vowelCount 5/10, l1Count 5/10)
+ * + 글자 보여주기 스테퍼(l0RevealCount·l1RevealCount) 바인딩.
  * 변경 즉시 saveSettings() → localStorage 반영 — 새로고침 후에도 유지.
  * vowelCount는 startGame → initLevel0 → buildLevel0Questions(vowelCount),
  * l1Count는 initLevel1 → buildLevel1Queue(l1Count)로 연동,
- * l0RevealCount는 level0.renderQuestion의 음성 전용 시작 인덱스로 연동 (TRD §9.5).
+ * l0RevealCount·l1RevealCount는 각 레벨 renderQuestion의 음성 전용 시작 인덱스로 연동 (TRD §9.5·§9.6).
  */
 
-import { state, getL0RevealCount } from './state.js';
+import { state, getRevealCount } from './state.js';
 import { saveSettings } from './storage.js';
 import { TTS_AVAILABLE } from './tts.js';
+import { L0_REVEAL_DEFAULT, L1_REVEAL_DEFAULT } from './config.js';
+
+// 글자 보여주기 스테퍼 정의 — 레벨별 설정 키·문항 수 키·기본값·DOM id 접두사
+const REVEAL = {
+  l0: { key: 'l0RevealCount', countKey: 'vowelCount', fallback: L0_REVEAL_DEFAULT },
+  l1: { key: 'l1RevealCount', countKey: 'l1Count',    fallback: L1_REVEAL_DEFAULT },
+};
 
 /**
  * 설정 토글 (TTS·효과음) — 즉시 저장
@@ -25,6 +33,7 @@ export function toggleSetting(key, el) {
 
 /**
  * 난이도 칩 (Level 0 소리 찾기 모음 수 5/10) — 즉시 저장
+ * 글자 보여주기 저장값은 그대로 두고 표시·적용만 새 문항 수로 상한 (getRevealCount)
  * @param {5|10} count
  */
 export function selectCount(count) {
@@ -32,46 +41,8 @@ export function selectCount(count) {
   document.querySelectorAll('#count-chips .chip').forEach(chip => {
     chip.classList.toggle('active', Number(chip.dataset.count) === count);
   });
-  // 글자 보여주기 문항 수가 새 문항 수를 넘으면 문항 수로 보정 (10→5 전환 시 8 → 5)
-  state.settings.l0RevealCount = getL0RevealCount(state.settings.l0RevealCount, count);
   saveSettings();
   syncRevealUI();
-}
-
-/**
- * 글자 보여주기 스테퍼 (Level 0 소리 찾기 — 첫 X문항만 글자 표시, 나머지는 ? + 소리만) — 즉시 저장
- * 범위 0 ~ vowelCount. 0이면 전 문항 음성 전용, vowelCount면 전 문항 글자 표시.
- * @param {-1|1} delta
- */
-export function stepRevealCount(delta) {
-  const max = state.settings.vowelCount;
-  const cur = getL0RevealCount(state.settings.l0RevealCount, max);
-  state.settings.l0RevealCount = Math.max(0, Math.min(max, cur + delta));
-  saveSettings();
-  syncRevealUI();
-}
-
-/** 글자 보여주기 스테퍼 값·버튼 활성 상태·안내 문구 갱신 */
-function syncRevealUI() {
-  const total = state.settings.vowelCount;
-  const x = getL0RevealCount(state.settings.l0RevealCount, total);
-  const valueEl = document.getElementById('reveal-value');
-  const minus = document.getElementById('reveal-minus');
-  const plus = document.getElementById('reveal-plus');
-  const hint = document.getElementById('reveal-hint');
-  if (valueEl) valueEl.textContent = `${x}개`;
-  if (minus) minus.disabled = x <= 0;
-  if (plus) plus.disabled = x >= total;
-  if (!hint) return;
-  if (!(TTS_AVAILABLE && state.settings.ttsEnabled)) {
-    hint.textContent = '소리 듣기가 꺼져 있으면 모든 문제에 글자가 보여요';
-  } else if (x >= total) {
-    hint.textContent = `${total}문제 모두 글자가 보여요`;
-  } else if (x === 0) {
-    hint.textContent = `${total}문제 모두 ?만 보이고 소리로 찾아요`;
-  } else {
-    hint.textContent = `처음 ${x}문제는 글자가 보이고, 나머지 ${total - x}문제는 ?만 보이고 소리로 찾아요`;
-  }
 }
 
 /**
@@ -84,6 +55,49 @@ export function selectL1Count(count) {
     chip.classList.toggle('active', Number(chip.dataset.count) === count);
   });
   saveSettings();
+  syncRevealUI();
+}
+
+/**
+ * 글자 보여주기 스테퍼 — 첫 X문항만 글자 표시, 나머지는 ? + 소리만 (즉시 저장)
+ * 범위 0 ~ 해당 레벨 문항 수. 0이면 전 문항 음성 전용, 문항 수면 전 문항 글자 표시.
+ * @param {'l0'|'l1'} level
+ * @param {-1|1} delta
+ */
+export function stepRevealCount(level, delta) {
+  const def = REVEAL[level];
+  if (!def) return;
+  const max = state.settings[def.countKey];
+  const cur = getRevealCount(state.settings[def.key], max, def.fallback);
+  state.settings[def.key] = Math.max(0, Math.min(max, cur + delta));
+  saveSettings();
+  syncRevealUI();
+}
+
+/** 글자 보여주기 스테퍼 값·버튼 활성 상태·안내 문구 갱신 (두 레벨 모두) */
+function syncRevealUI() {
+  const ttsOn = TTS_AVAILABLE && state.settings.ttsEnabled;
+  Object.entries(REVEAL).forEach(([level, def]) => {
+    const total = state.settings[def.countKey];
+    const x = getRevealCount(state.settings[def.key], total, def.fallback);
+    const valueEl = document.getElementById(`${level}-reveal-value`);
+    const minus = document.getElementById(`${level}-reveal-minus`);
+    const plus = document.getElementById(`${level}-reveal-plus`);
+    const hint = document.getElementById(`${level}-reveal-hint`);
+    if (valueEl) valueEl.textContent = `${x}개`;
+    if (minus) minus.disabled = x <= 0;
+    if (plus) plus.disabled = x >= total;
+    if (hint) hint.textContent = revealHint(level, x, total, ttsOn);
+  });
+}
+
+/** 안내 문구 — 레벨별 "소리로 찾아요"(소리 찾기) / "소리로 나눠요"(모양 나누기) */
+function revealHint(level, x, total, ttsOn) {
+  if (!ttsOn) return '소리 듣기가 꺼져 있으면 모든 문제에 글자가 보여요';
+  const verb = level === 'l0' ? '소리로 찾아요' : '소리만 듣고 통을 골라요';
+  if (x >= total) return `${total}문제 모두 글자가 보여요`;
+  if (x === 0) return `${total}문제 모두 ?만 보이고 ${verb}`;
+  return `처음 ${x}문제는 글자가 보이고, 나머지 ${total - x}문제는 ?만 보이고 ${verb}`;
 }
 
 /** 저장된 설정값을 설정 화면 UI에 반영 (초기 1회 호출) */

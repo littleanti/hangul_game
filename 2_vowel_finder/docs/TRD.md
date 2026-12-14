@@ -61,7 +61,8 @@
     │   ├── settings.js          # 설정 화면 렌더링
     │   ├── level0.js            # Level 0 — 소리 매칭 게임 로직
     │   ├── level1.js            # Level 1 — 형태 분류 게임 로직
-    │   └── onboarding.js        # 드래그 온보딩 1스텝 로직
+    │   ├── onboarding.js        # 드래그 온보딩 1스텝 로직
+    │   └── result.js            # 세션 마감 — 기록 저장 + 완료 화면 (모드별)
     └── data/
         └── vowels.js            # 모음 데이터 + 문항 풀 (순수 데이터, 의존성 없음)
 ```
@@ -92,9 +93,10 @@ main.js
   ├─ drag.js     ─→ config.js (SNAP_RADIUS 참조)
   ├─ settings.js ─→ state.js, storage.js, ui.js
   ├─ leaderboard.js ─→ storage.js, ui.js
-  ├─ level0.js   ─→ state.js, config.js, tts.js, sound.js, ui.js, vowels.js
-  ├─ level1.js   ─→ state.js, config.js, tts.js, sound.js, ui.js, drag.js, vowels.js
-  └─ onboarding.js ─→ config.js, tts.js, sound.js, ui.js, drag.js
+  ├─ level0.js   ─→ state.js, config.js, tts.js, sound.js, ui.js, vowels.js, level1.js, result.js
+  ├─ level1.js   ─→ state.js, config.js, tts.js, sound.js, ui.js, drag.js, vowels.js, onboarding.js
+  ├─ onboarding.js ─→ state.js, tts.js, sound.js, ui.js, drag.js, result.js
+  └─ result.js   ─→ state.js, storage.js, ui.js
 
 공통 의존:
   config.js  (순수, 최하위)
@@ -117,13 +119,14 @@ main.js
 ### 2.4 화면 상태 머신
 
 ```
-start ──→ level0 ──→ level1 ──→ drag-onboarding ──→ end
-  │           ↑                                       │
-  ↓           │                               (다시하기/설정)
-settings ─────┘
-  │
-leaderboard
+              ┌─[🔊 소리 찾기]──→ level0 ─────────────────────────────→ end
+start ────────┼─[🧺 모양 나누기]────────────→ level1 ──→ drag-onboarding ──→ end
+  │           └─[🌈 모두 하기]──→ level0 ──→ level1 ──→ drag-onboarding ──→ end
+  ↓                                                       (다시 하기 = 같은 모드)
+settings / leaderboard
 ```
+
+`main.startGame(mode)` — 시작 화면 버튼은 `startGame('sound'|'shape'|'all')`, 완료 화면 "다시 하기"는 인자 없이 호출해 직전 모드 반복. 세션 모드는 `state.game.mode`에 기록되며 level0 완료 시 분기(`sound` → `finishGame()`, 그 외 → `initLevel1()`)와 `result.finishGame()`의 정답률 산정에 쓰인다.
 
 모든 전이는 `goTo(screenId)` 경유. 전이 시 공통 부작용:
 
@@ -205,9 +208,11 @@ state = {
     vowelCount:    5 | 10,    // Level 0 출제 모음 수 (난이도 조절)
     l1Count:       5 | 10,    // Level 1 출제 문항 수 (기본 5 — 10이면 10개 모음 전체 1회 순환)
     l0RevealCount: number,    // Level 0 글자 보여주기 문항 수 (0 ~ vowelCount, 기본 2 — §9.5)
+    l1RevealCount: number,    // Level 1 글자 보여주기 문항 수 (0 ~ l1Count, 기본 10 = 전부 — §9.6)
   },
   game: {
     phase:         'idle' | 'level0' | 'level1' | 'onboarding' | 'end',
+    mode:          'all' | 'sound' | 'shape', // 이번 세션 플레이 모드 (startGame에서 설정)
     // Level 0
     l0Questions:   VowelRound[],   // 이번 세션 Level 0 문항 (셔플 후 추출)
     l0Idx:         number,         // 현재 문항 인덱스
@@ -219,6 +224,7 @@ state = {
     // 공통
     answered:      boolean,        // 현재 문항 답변 완료 여부 (중복 탭 방지)
     scaffoldLevel: 0 | 1,          // Level 1 비계 단계 (0=아이콘+레이블+예시, 1=아이콘+레이블)
+    dragDone:      boolean,        // 드래그 온보딩 완료 여부 (sound 모드는 항상 false)
     // Level 0 음성 전용 모드는 별도 상태 필드 없음 —
     // l0Idx와 settings.l0RevealCount에서 문항마다 파생 계산 (§9.5)
   },
@@ -234,7 +240,7 @@ state = {
 
 ```js
 // 설정
-'vowel_finder_settings'  →  JSON: { ttsEnabled, sfxEnabled, vowelCount, l1Count, l0RevealCount }
+'vowel_finder_settings'  →  JSON: { ttsEnabled, sfxEnabled, vowelCount, l1Count, l0RevealCount, l1RevealCount }
 // l1Count는 추후 도입 키 — 기존 사용자의 저장값에 없으면
 // loadSettings()가 기본값 객체에 머지하여 5로 보정 (§8.1)
 
@@ -244,8 +250,9 @@ state = {
 // SessionRecord 스키마
 {
   ts:          number,   // Date.now() 타임스탬프
-  l0Accuracy:  number,   // Level 0 정답률 0.0~1.0
-  l1Accuracy:  number,   // Level 1 정답률 0.0~1.0
+  mode:        'all' | 'sound' | 'shape', // 플레이 모드 (구버전 기록엔 없음 = all)
+  l0Accuracy:  number | null, // Level 0 정답률 0.0~1.0 — shape 모드면 null
+  l1Accuracy:  number | null, // Level 1 정답률 0.0~1.0 — sound 모드면 null
   dragDone:    boolean,  // 드래그 온보딩 완료 여부
   durationMs:  number,   // 세션 소요 시간 (ms)
   stars:       1 | 2 | 3 // 별점 (완료 화면 표시용)
@@ -637,19 +644,21 @@ document.addEventListener('pointerdown', () => {
   sfxEnabled: true,
   vowelCount: 5,      // 5 | 10 — Level 0 문항 수
   l1Count: 5,         // 5 | 10 — Level 1 문항 수 (기본 5)
-  l0RevealCount: 2    // 0 ~ vowelCount — Level 0 글자 보여주기 문항 수 (기본 2)
+  l0RevealCount: 2,   // 0 ~ vowelCount — Level 0 글자 보여주기 문항 수 (기본 2)
+  l1RevealCount: 10   // 0 ~ l1Count — Level 1 글자 보여주기 문항 수 (기본 10 = 전부)
 }
 // 머지 보정: loadSettings()는 기본값 객체 위에 저장 JSON을 펼쳐 머지
 // (예: { ...DEFAULT_SETTINGS, ...stored }) — 구버전 저장값에
-// l1Count·l0RevealCount 키가 없어도 기본값(5·2)으로 동작. 별도 마이그레이션 불필요.
-// l0RevealCount가 손상(음수·비정수)이면 getL0RevealCount()가 기본 2로 대체.
+// l1Count·l0RevealCount·l1RevealCount 키가 없어도 기본값(5·2·10)으로 동작. 별도 마이그레이션 불필요.
+// RevealCount가 손상(음수·비정수)이면 getRevealCount()가 레벨별 기본값으로 대체.
 
 // 키: 'vowel_finder_scores'  (배열, 최신 20건 유지)
 [
   {
     ts:         1749516000000,
-    l0Accuracy: 0.80,           // Level 0 정답률
-    l1Accuracy: 0.90,           // Level 1 정답률
+    mode:       'all',          // 'all' | 'sound' | 'shape'
+    l0Accuracy: 0.80,           // Level 0 정답률 (shape 모드면 null)
+    l1Accuracy: 0.90,           // Level 1 정답률 (sound 모드면 null)
     dragDone:   true,           // 드래그 온보딩 완료
     durationMs: 187000,         // 세션 소요 ms
     stars:      3               // 1~3 (완료 화면 표시)
@@ -657,20 +666,23 @@ document.addEventListener('pointerdown', () => {
 ]
 ```
 
-별점 산출 규칙:
+별점 산출 규칙 (`calcStars(l0Acc, l1Acc, dragDone)`) — 플레이하지 않은 레벨(null)의 조건은 생략:
 - 3점: L0 ≥ 80% AND L1 ≥ 75% AND dragDone = true
 - 2점: L0 ≥ 60% AND L1 ≥ 50%
 - 1점: 게임 완료 (정답률 미달)
+- 예: 소리 찾기 모드는 L0 ≥ 80%면 3점, 모양 나누기 모드는 L1 ≥ 75% + 드래그 완료면 3점
+
+완료 화면(`result.js`): 종합 정답률 = 플레이한 레벨의 정답 수 합 / 문항 수 합. 피드백 문구는 모드별 — 모양 나누기 모드는 "세로 모음과 가로 모음을 잘 나눴어요!" / "모양 나누기를 한 번 더 연습해요!".
 
 ### 8.2 리더보드 화면 (`#leaderboard-screen`)
 
 공용 디자인 시스템 토큰 적용. 별도 스타일 재정의 없음.
 
 표시 항목:
-- 최근 5세션의 L0·L1 정답률 막대 그래프 (CSS 폭 비례)
+- 최근 5세션의 L0·L1 정답률 막대 그래프 (CSS 폭 비례) — 플레이한 레벨만 (정답률 null이면 막대 생략)
 - 별점 아이콘 (1~3)
 - 세션 날짜·소요 시간
-- "최고 기록" 하이라이트 (최고 L0+L1 합산 정답률 세션)
+- "최고 기록" 하이라이트 (플레이한 레벨 평균 정답률 최대 세션 — 단일 레벨 세션과 같은 척도로 비교)
 
 렌더링: `leaderboard.js`가 `vowel_finder_scores` 읽어 순수 DOM 생성 (`innerHTML = ''` 후 루프).
 
@@ -750,14 +762,14 @@ Level 1의 `scaffoldLevel`(§9.4)과 같은 전반 표시 → 후반 숨김 페�
 // config.js — 글자 보여주기 문항 수 기본값 (하드코딩 금지)
 export const L0_REVEAL_DEFAULT = 2;
 
-// state.js — 설정값 보정 (손상값 → 기본 2, 상한 = 문항 수)
-export function getL0RevealCount(value, total) {
-  const n = Number.isInteger(value) && value >= 0 ? value : L0_REVEAL_DEFAULT;
+// state.js — 설정값 보정 (손상값 → fallback, 상한 = 문항 수) — Level 0·1 공용
+export function getRevealCount(value, total, fallback) {
+  const n = Number.isInteger(value) && value >= 0 ? value : fallback;
   return Math.min(n, total);
 }
 
 // level0.js — renderQuestion(idx) 내부에서 문항마다 평가
-const audioOnlyStart = getL0RevealCount(state.settings.l0RevealCount, g.l0Questions.length);
+const audioOnlyStart = getRevealCount(state.settings.l0RevealCount, g.l0Questions.length, L0_REVEAL_DEFAULT);
 // 5문항·X=2면 idx 2~4(3문항), X=0이면 전 문항, X=N이면 0문항이 음성 전용
 const audioOnly = idx >= audioOnlyStart
   && TTS_AVAILABLE                 // tts.js 기존 감지 로직 재사용 (재구현 금지)
@@ -773,11 +785,29 @@ const audioOnly = idx >= audioOnlyStart
 
 **TTS fallback 조건**: `speak()`의 가드(`TTS_AVAILABLE && state.settings.ttsEnabled`)와 동일 조건을 `renderQuestion`에서 문항마다 재평가한다. 조건 미충족(설정 OFF, Web Speech API 미지원) 시 음성 전용 모드를 비활성화하고 모든 문항에서 글자를 표시 — 게임이 풀 수 없는 상태가 되는 것을 방지. 게임 도중 설정을 끄고 돌아와도 다음 `renderQuestion`에서 즉시 반영된다.
 
-- **설정 UI** (`settings.js`): 스테퍼 `− X개 +`(`.stepper`, 버튼 48dp). `stepRevealCount(±1)`은 0 ~ vowelCount로 클램프 후 즉시 저장, 경계에서 해당 버튼 disabled. `selectCount()`로 문항 수를 줄이면 X를 새 문항 수로 보정. 안내 문구(`#reveal-hint`)는 X·문항 수·TTS 상태에 따라 갱신 — TTS OFF/미지원이면 "모든 문제에 글자가 보여요".
+- **설정 UI** (`settings.js`): 스테퍼 `− X개 +`(`.stepper`, 버튼 48dp). `stepRevealCount('l0'|'l1', ±1)`은 0 ~ 해당 레벨 문항 수로 클램프 후 즉시 저장, 경계에서 해당 버튼 disabled. 문항 수 칩을 바꿔도 저장값은 유지하고 표시·적용만 `getRevealCount`로 상한. 안내 문구(`#l0-reveal-hint`·`#l1-reveal-hint`)는 X·문항 수·TTS 상태에 따라 갱신 — TTS OFF/미지원이면 "모든 문제에 글자가 보여요".
 - 다시 듣기 버튼(`.tts-btn`, 48dp)은 모드와 무관하게 항상 표시. 문항 시작 시 TTS 자동 재생도 기존 유지.
 - 정답 시 `audio-only` 카드의 글자를 공개(자소-음소 재강화)한 뒤 `correct` 피드백 적용.
 - 상태 모델 필드 추가 없음 — `l0Idx` 파생값 (§3.2 참조).
 - `.vowel-card.audio-only`는 `game.css`에서 tokens 변수만으로 변형 (dashed 테두리 + `--color-surface2` 배경 + 물음표 색 `--coral`). 물음표 글자 크기는 `.vowel-card` 기본 clamp를 그대로 상속 — 모음 글자와 동일 체계.
+
+### 9.6 Level 1 음성 전용 페이딩 (선택)
+
+§9.5와 같은 규칙을 Level 1 카드(`#l1-card`)에 적용 — 첫 X문항(`l1RevealCount`)만 글자 표시, 이후는 물음표(?) + 소리만 듣고 세로/가로 통 선택 (PRD §7.3).
+
+```js
+// config.js — 기본 10 = Level 1 최대 문항 수 → 5·10문항 모두 전 문항 글자 표시 (기본 OFF)
+export const L1_REVEAL_DEFAULT = 10;
+
+// level1.js — renderBucketQuestion(idx)
+const audioOnlyStart = getRevealCount(state.settings.l1RevealCount, g.l1Queue.length, L1_REVEAL_DEFAULT);
+const audioOnly = idx >= audioOnlyStart && TTS_AVAILABLE && state.settings.ttsEnabled;
+```
+
+- 음성 전용 카드: `textContent = '?'`, `aria-label="소리를 듣고 어느 통인지 골라요"`, `.vowel-card.audio-only` (§9.5 스타일 재사용). 드래그·탭 분류 동작은 동일.
+- 정답 시 글자 공개 후 `correct` 피드백 — 피드백 문구 `"딩동댕! ㅗ는 가로 모음이에요!"`가 공개된 글자와 일치.
+- TTS fallback·다시 듣기 버튼 규칙은 §9.5와 동일.
+- 통 예시 비계(`scaffoldLevel`, §9.4)와 독립 평가 — 두 페이딩이 같은 문항에 겹칠 수 있다.
 
 ---
 
@@ -810,7 +840,10 @@ const audioOnly = idx >= audioOnlyStart
 - [ ] Level 0: 정답 탭 → 정답 애니메이션(TTS 재발화 없음) + 800ms 후 다음 문항 진행
 - [ ] Level 0: 오답 탭 → 흔들기 + 재시도 허용 (1200ms 후)
 - [ ] Level 0: 글자 보여주기 X(기본 2) 이후 문항(5문항 기준 3~5번째) → 카드 글자 숨김(물음표 ? placeholder) + 다시 듣기 버튼으로 재생 가능
-- [ ] 설정: 글자 보여주기 스테퍼 0 ~ 문항 수 클램프, X=0 → 전 문항 ?, X=N → 전 문항 글자, 10→5 전환 시 X 보정, 새로고침 후 유지
+- [ ] 설정: 글자 보여주기 스테퍼(소리 찾기·모양 나누기) 0 ~ 문항 수 클램프, X=0 → 전 문항 ?, X=N → 전 문항 글자, 문항 수 변경 시 표시 상한·저장값 유지, 새로고침 후 유지
+- [ ] Level 1: 글자 보여주기 X 이후 문항 → ? 카드 + 소리, 정답 시 글자 공개 / 기본값은 전 문항 글자
+- [ ] 시작 화면 모드 버튼: 소리 찾기 → L0 → 완료 / 모양 나누기 → L1 → 드래그 → 완료 / 모두 하기 → 기존 전체 흐름, "다시 하기"는 같은 모드
+- [ ] 모드별 기록: mode·미플레이 레벨 null 저장, 별점·종합 정답률·리더보드 막대가 플레이한 레벨만 반영
 - [ ] Level 0: TTS OFF 또는 미지원 → 모든 문항에서 카드 글자 항상 표시 (음성 전용 모드 비활성화)
 - [ ] Level 1: 탭으로 분류 → 올바른 통에 배정 시 정답 피드백
 - [ ] Level 1: 후반 ⌈N/2⌉ 문항(5문항 기준 3~5번째) → 통 예시 모음 숨김 (아이콘+레이블만)

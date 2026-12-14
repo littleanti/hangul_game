@@ -1,7 +1,9 @@
 /**
  * 리더보드 — 'vowel_finder_scores' 최근 5세션 렌더링 (TRD §8.2)
- * 표시: L0·L1 정답률 폭 비례 막대, 별점(--yellow), 날짜·소요시간,
- *       최고 기록(L0+L1 합산 정답률 최대 세션) 하이라이트.
+ * 표시: 플레이한 레벨(L0·L1)의 정답률 폭 비례 막대, 별점(--yellow), 날짜·소요시간,
+ *       최고 기록(플레이한 레벨 평균 정답률 최대 세션) 하이라이트.
+ * 모드별 기록(mode 'sound'/'shape')은 플레이하지 않은 레벨 정답률이 null → 막대 생략.
+ * 구버전 기록(mode 없음)은 두 레벨 모두 숫자 → 기존처럼 막대 2줄.
  * 순수 DOM 생성 — 동적 텍스트는 모두 textContent (TRD §11).
  */
 
@@ -32,9 +34,10 @@ export function renderLeaderboard() {
   empty.style.display = hasRecords ? 'none' : '';
   if (!hasRecords) return;
 
-  // 최고 기록 = 표시 세션 중 L0+L1 합산 정답률 최대 (TRD §8.2)
+  // 최고 기록 = 표시 세션 중 플레이한 레벨 평균 정답률 최대 (TRD §8.2)
+  //   합산 대신 평균 — 한 레벨만 한 세션(sound/shape)도 전체 세션과 같은 척도로 비교
   const bestIdx = recent.reduce(
-    (best, r, i) => sumAcc(r) > sumAcc(recent[best]) ? i : best, 0
+    (best, r, i) => meanAcc(r) > meanAcc(recent[best]) ? i : best, 0
   );
 
   recent.forEach((record, i) => {
@@ -42,8 +45,10 @@ export function renderLeaderboard() {
   });
 }
 
-function sumAcc(r) {
-  return (r.l0Accuracy || 0) + (r.l1Accuracy || 0);
+/** 플레이한 레벨(정답률이 숫자인 것)만 평균 — 없으면 0 */
+function meanAcc(r) {
+  const accs = [r.l0Accuracy, r.l1Accuracy].filter(a => typeof a === 'number');
+  return accs.length ? accs.reduce((a, b) => a + b, 0) / accs.length : 0;
 }
 
 /** 세션 카드 1장 — 헤더(날짜·별점·소요시간) + 막대 2줄 */
@@ -62,9 +67,9 @@ function buildItem(record, isBest) {
   head.appendChild(span('lb-duration', formatDuration(record.durationMs)));
   item.appendChild(head);
 
-  // 정답률 막대 — CSS width 폭 비례 (외부 차트 라이브러리 없음)
-  item.appendChild(buildBarRow('소리 찾기', record.l0Accuracy || 0, 'l0'));
-  item.appendChild(buildBarRow('모양 나누기', record.l1Accuracy || 0, 'l1'));
+  // 정답률 막대 — CSS width 폭 비례 (외부 차트 라이브러리 없음), 플레이한 레벨만
+  if (typeof record.l0Accuracy === 'number') item.appendChild(buildBarRow('소리 찾기', record.l0Accuracy, 'l0'));
+  if (typeof record.l1Accuracy === 'number') item.appendChild(buildBarRow('모양 나누기', record.l1Accuracy, 'l1'));
   return item;
 }
 

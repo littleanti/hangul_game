@@ -31,7 +31,8 @@ export function loadSettings() {
 
 /**
  * 세션 기록 저장 — 최신 SCORE_MAX(20)건만 유지 (TRD §8.1)
- * @param {{ ts:number, l0Accuracy:number, l1Accuracy:number,
+ * 플레이하지 않은 레벨의 정답률은 null (mode 'sound' → l1Accuracy null, 'shape' → l0Accuracy null)
+ * @param {{ ts:number, mode:'all'|'sound'|'shape', l0Accuracy:number|null, l1Accuracy:number|null,
  *           dragDone:boolean, durationMs:number, stars:1|2|3 }} record
  */
 export function saveScore(record) {
@@ -58,17 +59,19 @@ export function loadScores() {
 }
 
 /**
- * 별점 산출 (TRD §8.1)
- *   3점: L0 ≥ 80% AND L1 ≥ 75% AND dragDone
+ * 별점 산출 (TRD §8.1) — 플레이하지 않은 레벨(null)은 조건에서 제외
+ *   3점: L0 ≥ 80% AND (L1 ≥ 75% AND dragDone)
  *   2점: L0 ≥ 60% AND L1 ≥ 50%
  *   1점: 게임 완료 (정답률 미달)
- * @param {number} l0Acc 0.0~1.0
- * @param {number} l1Acc 0.0~1.0
+ * @param {number|null} l0Acc 0.0~1.0 — 소리 찾기 미플레이(shape 모드)면 null
+ * @param {number|null} l1Acc 0.0~1.0 — 모양 나누기 미플레이(sound 모드)면 null
  * @param {boolean} dragDone
  * @returns {1|2|3}
  */
 export function calcStars(l0Acc, l1Acc, dragDone) {
-  if (l0Acc >= 0.8 && l1Acc >= 0.75 && dragDone) return 3;
-  if (l0Acc >= 0.6 && l1Acc >= 0.5) return 2;
+  const l0 = (min) => l0Acc === null || l0Acc >= min;
+  const l1 = (min) => l1Acc === null || l1Acc >= min;
+  if (l0(0.8) && l1(0.75) && (l1Acc === null || dragDone)) return 3;
+  if (l0(0.6) && l1(0.5)) return 2;
   return 1;
 }

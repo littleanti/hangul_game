@@ -5,20 +5,33 @@
  */
 
 import { state, resetGame, startSession } from './state.js';
+import { PLAY_MODES } from './config.js';
 import { loadSettings } from './storage.js';
 import { goTo } from './ui.js';
 import { unlock } from './tts.js';
 import { resumeAudio } from './sound.js';
 import { initLevel0, tapChoice, speakCurrentL0 } from './level0.js';
-import { tapBucket, speakCurrentL1 } from './level1.js';
+import { initLevel1, tapBucket, speakCurrentL1 } from './level1.js';
 import { toggleSetting, selectCount, selectL1Count, stepRevealCount, syncSettingsUI } from './settings.js';
 import { openLeaderboard } from './leaderboard.js';
 
-/** 시작하기 — 화면 상태 머신: start → level0 → level1 → drag-onboarding → end */
-function startGame() {
+// 마지막으로 시작한 모드 — 완료 화면 "다시 하기"(인자 없는 startGame())가 같은 모드를 반복
+let lastMode = 'all';
+
+/**
+ * 시작 화면 모드 버튼 / 완료 화면 다시 하기 — 플레이 모드에 따라 진입
+ *   all   : start → level0 → level1 → drag-onboarding → end
+ *   sound : start → level0 → end
+ *   shape : start → level1 → drag-onboarding → end
+ * @param {'all'|'sound'|'shape'} [mode] 생략 시 직전 모드
+ */
+function startGame(mode = lastMode) {
+  lastMode = PLAY_MODES.includes(mode) ? mode : 'all';
   resetGame();
   startSession();
-  initLevel0();
+  state.game.mode = lastMode;
+  if (lastMode === 'shape') initLevel1();
+  else initLevel0();
 }
 
 /** 현재 문항 모음 다시 듣기 — 게임 화면 TTS 버튼 (phase별 분기) */

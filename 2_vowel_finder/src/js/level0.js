@@ -4,13 +4,14 @@
  * 정답 800ms 후 다음 문항, 오답 1200ms 후 재시도 허용.
  */
 
-import { state, buildLevel0Questions, getL0RevealCount } from './state.js';
+import { state, buildLevel0Questions, getRevealCount } from './state.js';
 import { VOWEL_BY_ID } from '../data/vowels.js';
-import { FEEDBACK_DELAY_CORRECT, FEEDBACK_DELAY_WRONG } from './config.js';
+import { FEEDBACK_DELAY_CORRECT, FEEDBACK_DELAY_WRONG, L0_REVEAL_DEFAULT } from './config.js';
 import { speak, TTS_AVAILABLE } from './tts.js';
 import { playCorrect, playWrong } from './sound.js';
 import { goTo, updateHud } from './ui.js';
 import { initLevel1 } from './level1.js';
+import { finishGame } from './result.js';
 
 // 현재 문항을 첫 시도에 맞혔는지 — 정답률은 첫 시도 기준 (재시도로 정답 수 부풀림 방지)
 let firstTry = true;
@@ -46,7 +47,7 @@ export function renderQuestion(idx) {
   // X = 설정 l0RevealCount (기본 2) — 5문항·X=2면 idx 2~4(3문항)가 음성 전용, X=0이면 전 문항 음성 전용.
   // TTS fallback: speak()의 가드(TTS_AVAILABLE && ttsEnabled)와 동일 조건을 문항마다 재평가.
   // 소리 단서가 불가능하면 모든 문항에서 글자 표시 — 게임이 풀 수 없는 상태 방지.
-  const audioOnlyStart = getL0RevealCount(state.settings.l0RevealCount, g.l0Questions.length);
+  const audioOnlyStart = getRevealCount(state.settings.l0RevealCount, g.l0Questions.length, L0_REVEAL_DEFAULT);
   const audioOnly = idx >= audioOnlyStart && TTS_AVAILABLE && state.settings.ttsEnabled;
   if (audioOnly) {
     card.textContent = '?';
@@ -119,6 +120,8 @@ export function tapChoice(vowelId) {
       const next = g.l0Idx + 1;
       if (next < g.l0Questions.length) {
         renderQuestion(next);
+      } else if (g.mode === 'sound') {
+        finishGame(); // 소리 찾기만 모드 — Level 0 완료 = 세션 마감 (드래그 온보딩 없음)
       } else {
         initLevel1(); // Level 0 완료 → phase 'level1' + goTo('game-level1')
       }

@@ -35,7 +35,19 @@
     <div class="start-emoji">🔍</div>
     <h1>모음 찾기</h1>
     <p class="subtitle">소리를 듣고 같은 모음을 찾아봐요!</p>
-    <button class="btn big" onclick="startGame()">시작하기 🎵</button>
+    <!-- 플레이 모드 버튼 — 탭 즉시 해당 모드 시작 (1_chosung_quiz .level-btn 규격) -->
+    <p class="level-label">무엇을 해볼까요?</p>
+    <div class="level-buttons">
+      <button class="level-btn level-btn-1" onclick="startGame('sound')">
+        🔊<span class="level-name">소리 찾기</span><small>듣고 같은 모음 찾기</small>
+      </button>
+      <button class="level-btn level-btn-2" onclick="startGame('shape')">
+        🧺<span class="level-name">모양 나누기</span><small>세로·가로 모음 나누기</small>
+      </button>
+      <button class="level-btn level-btn-3 level-btn-wide" onclick="startGame('all')">
+        🌈<span class="level-name">모두 하기</span><small>소리 찾기 + 모양 나누기</small>
+      </button>
+    </div>
     <div class="start-links">
       <button class="btn-settings" onclick="goTo('settings-screen')">⚙️ 설정</button>
       <button class="btn-settings" onclick="openLeaderboard()">🏆 기록</button>
@@ -77,11 +89,11 @@
     <div class="settings-section">
       <div class="section-label">👀 글자 보여주기 (소리 찾기)</div>
       <div class="stepper">
-        <button class="chip stepper-btn" id="reveal-minus" onclick="stepRevealCount(-1)" aria-label="글자 보여줄 문제 줄이기">−</button>
-        <span class="stepper-value" id="reveal-value" aria-live="polite">2개</span>
-        <button class="chip stepper-btn" id="reveal-plus" onclick="stepRevealCount(1)" aria-label="글자 보여줄 문제 늘리기">+</button>
+        <button class="chip stepper-btn" id="l0-reveal-minus" onclick="stepRevealCount('l0', -1)" aria-label="소리 찾기 글자 보여줄 문제 줄이기">−</button>
+        <span class="stepper-value" id="l0-reveal-value" aria-live="polite">2개</span>
+        <button class="chip stepper-btn" id="l0-reveal-plus" onclick="stepRevealCount('l0', 1)" aria-label="소리 찾기 글자 보여줄 문제 늘리기">+</button>
       </div>
-      <div class="section-hint" id="reveal-hint">처음 2문제는 글자가 보이고, 나머지 3문제는 ?만 보이고 소리로 찾아요</div>
+      <div class="section-hint" id="l0-reveal-hint">처음 2문제는 글자가 보이고, 나머지 3문제는 ?만 보이고 소리로 찾아요</div>
     </div>
 
     <div class="settings-section">
@@ -91,6 +103,16 @@
         <button class="chip" data-count="10" onclick="selectL1Count(10)">10개</button>
       </div>
       <div class="section-hint">모양 나누기에 나오는 모음 문제 수예요</div>
+    </div>
+
+    <div class="settings-section">
+      <div class="section-label">👀 글자 보여주기 (모양 나누기)</div>
+      <div class="stepper">
+        <button class="chip stepper-btn" id="l1-reveal-minus" onclick="stepRevealCount('l1', -1)" aria-label="모양 나누기 글자 보여줄 문제 줄이기">−</button>
+        <span class="stepper-value" id="l1-reveal-value" aria-live="polite">5개</span>
+        <button class="chip stepper-btn" id="l1-reveal-plus" onclick="stepRevealCount('l1', 1)" aria-label="모양 나누기 글자 보여줄 문제 늘리기">+</button>
+      </div>
+      <div class="section-hint" id="l1-reveal-hint">5문제 모두 글자가 보여요</div>
     </div>
 
     <div class="settings-footer">

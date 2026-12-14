@@ -5,12 +5,13 @@
  * 여기서 export — DOM 의존 없음, 단독 import 가능.
  */
 
-import { DEFAULT_SETTINGS, SCAFFOLD_FADE_RATIO, L0_REVEAL_DEFAULT } from './config.js';
+import { DEFAULT_SETTINGS, SCAFFOLD_FADE_RATIO } from './config.js';
 import { VOWELS, LEVEL0_ROUNDS } from '../data/vowels.js';
 
 function initialGame() {
   return {
     phase: 'idle',      // 'idle' | 'level0' | 'level1' | 'onboarding' | 'end'
+    mode: 'all',        // 'all' | 'sound' | 'shape' — 이번 세션 플레이 모드 (startGame에서 설정)
     // Level 0
     l0Questions: [],    // 이번 세션 Level 0 문항 (셔플 후 추출)
     l0Idx: 0,           // 현재 문항 인덱스
@@ -22,6 +23,7 @@ function initialGame() {
     // 공통
     answered: false,    // 현재 문항 답변 완료 여부 (중복 탭 방지)
     scaffoldLevel: 0,   // 0 | 1 — 0=아이콘+레이블+예시, 1=아이콘+레이블
+    dragDone: false,    // 드래그 온보딩 완료 여부 (sound 모드는 온보딩 없음 → false)
   };
 }
 
@@ -85,13 +87,15 @@ export function getScaffoldLevel(idx, total) {
 }
 
 /**
- * Level 0 글자 보여주기 문항 수 산출 (TRD §9.5) — 설정값 l0RevealCount를 0 ~ total로 보정
- * 손상된 저장값(음수·비정수·비숫자)은 기본값으로 대체. idx < 반환값이면 글자 표시, 이후는 음성 전용.
- * @param {*} value state.settings.l0RevealCount
- * @param {number} total 이번 세션 Level 0 문항 수
+ * 글자 보여주기 문항 수 산출 (TRD §9.5·§9.6) — 설정값(l0RevealCount·l1RevealCount)을 0 ~ total로 보정
+ * 저장값은 그대로 두고 쓸 때만 상한 적용 — 문항 수를 10→5→10으로 바꿔도 원래 X 유지.
+ * 손상된 저장값(음수·비정수·비숫자)은 fallback으로 대체. idx < 반환값이면 글자 표시, 이후는 음성 전용.
+ * @param {*} value 설정 저장값
+ * @param {number} total 문항 수
+ * @param {number} fallback 기본값 (L0_REVEAL_DEFAULT | L1_REVEAL_DEFAULT)
  * @returns {number}
  */
-export function getL0RevealCount(value, total) {
-  const n = Number.isInteger(value) && value >= 0 ? value : L0_REVEAL_DEFAULT;
+export function getRevealCount(value, total, fallback) {
+  const n = Number.isInteger(value) && value >= 0 ? value : fallback;
   return Math.min(n, total);
 }
