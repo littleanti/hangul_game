@@ -2,54 +2,137 @@
    사자성어 크로스워드 — app.js
    Hidden-input architecture: one <input id="hidden-input">
    captures all keyboard / IME events. Cell divs use a
-   <span class="cell-char"> for display only — no per-cell
-   inputs, so Korean IME composition never breaks on focus
-   switches and cursor direction is always driven by
-   state.activeDirection.
+   <span class="cell-char"> for display only.
+   The input's value is the single source of truth while typing:
+   it is never modified mid-word, and every input event mirrors
+   the whole value onto the cells (see "typing run").
    ========================================================= */
 
 (function () {
   'use strict';
 
-  /* ---------- IME guards ---------- */
-  var isComposing        = false;
-  var pendingComposition = false;  // blocks `input` from re-firing after compositionend
-  var sessionCommittedCount = 0;    // syllables committed inside current composition session
-
-  /* ---------- Korean jongseong table (index 0 = none) ---------- */
+  /* ---------- Hangul tables (두벌식 기준) ---------- */
+  var CHO  = ['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ'];
+  var JUNG = ['ㅏ','ㅐ','ㅑ','ㅒ','ㅓ','ㅔ','ㅕ','ㅖ','ㅗ','ㅘ','ㅙ','ㅚ','ㅛ','ㅜ','ㅝ','ㅞ','ㅟ','ㅠ','ㅡ','ㅢ','ㅣ'];
   var JONGSEONG = ['','ㄱ','ㄲ','ㄳ','ㄴ','ㄵ','ㄶ','ㄷ','ㄹ','ㄺ','ㄻ','ㄼ','ㄽ','ㄾ','ㄿ','ㅀ','ㅁ','ㅂ','ㅄ','ㅅ','ㅆ','ㅇ','ㅈ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ'];
+  // 두 번 눌러 만드는 겹모음 / 겹받침
+  var JUNG_PAIR = { 'ㅗㅏ':'ㅘ', 'ㅗㅐ':'ㅙ', 'ㅗㅣ':'ㅚ', 'ㅜㅓ':'ㅝ', 'ㅜㅔ':'ㅞ', 'ㅜㅣ':'ㅟ', 'ㅡㅣ':'ㅢ' };
+  var JONG_PAIR = { 'ㄱㅅ':'ㄳ', 'ㄴㅈ':'ㄵ', 'ㄴㅎ':'ㄶ', 'ㄹㄱ':'ㄺ', 'ㄹㅁ':'ㄻ', 'ㄹㅂ':'ㄼ', 'ㄹㅅ':'ㄽ', 'ㄹㅌ':'ㄾ', 'ㄹㅍ':'ㄿ', 'ㄹㅎ':'ㅀ', 'ㅂㅅ':'ㅄ' };
+  function invertPairs(pairs) {
+    var out = {};
+    Object.keys(pairs).forEach(function (k) { out[pairs[k]] = k; });
+    return out;
+  }
+  var JUNG_SPLIT = invertPairs(JUNG_PAIR);
+  var JONG_SPLIT = invertPairs(JONG_PAIR);
 
-  /* ---------- Mobile IME helpers ---------- */
-  function isJamo(ch) {
-    if (!ch) return false;
-    var code = ch.charCodeAt(0);
-    return (code >= 0x3131 && code <= 0x3163) || (code >= 0x1100 && code <= 0x11FF);
+  /* 음절은 아니지만 한글 입력 도중에 나타나는 문자 — 옛 자모, 조합형 자모, 천지인의 ㆍ·‥ */
+  function isPartialHangul(code) {
+    return (code >= 0x3164 && code <= 0x318E) || (code >= 0x1100 && code <= 0x11FF) ||
+           (code >= 0xA960 && code <= 0xA97F) || (code >= 0xD7B0 && code <= 0xD7FF) ||
+           code === 0x00B7 || code === 0x2025;
   }
 
-  /* Scans raw from right, skipping trailing jamo, returns last complete char.
-     Handles keyboards that append a leading consonant of the next syllable to
-     compositionend data (e.g. "기ㄴ" → returns "기"). Returns '' if all jamo. */
-  function extractCommitChar(raw) {
-    if (!raw) return '';
-    for (var i = raw.length - 1; i >= 0; i--) {
-      if (!isJamo(raw[i])) return raw[i];
+  /* hidden input의 value 전체를 읽어 "칸에 들어갈 음절 목록 + 아직 음절이 안 된 자모"로 바꾼다.
+     - value를 낱자(자모) 키 입력열로 풀었다가 두벌식 규칙으로 다시 조립한다.
+       키보드가 이미 조립해 준 글자는 그대로 돌아오고(항등), 키보드의 조합 상태가 중간에 끊겨
+       "가" 뒤에 "ㄴ"이 따로 들어온 경우에도 "간"으로 붙는다 (받침 유실 방지).
+     - syls: 완성 음절 배열. 마지막 음절은 아직 받침이 붙거나 떨어질 수 있다.
+     - pending: 맨 끝에 남은 낱자모(예: 다음 글자의 초성 "ㄱ"). 중간에 낀 낱자모는 버린다. */
+  function parseHangulBuffer(raw) {
+    var out = [];                       // { ch, syl }
+    var cho = '', jung = '', jong = '';
+    function flush() {
+      if (cho && jung) {
+        out.push({
+          ch: String.fromCharCode(0xAC00 + (CHO.indexOf(cho) * 21 + JUNG.indexOf(jung)) * 28 + JONGSEONG.indexOf(jong)),
+          syl: true
+        });
+      } else if (cho || jung) {
+        out.push({ ch: cho || jung, syl: false });
+      }
+      cho = jung = jong = '';
     }
-    return '';
+    function consonant(c) {
+      if (cho && jung) {
+        if (!jong && JONGSEONG.indexOf(c) > 0) { jong = c; return; }                 // 받침으로 붙는다
+        if (jong && JONG_PAIR[jong + c]) { jong = JONG_PAIR[jong + c]; return; }     // 겹받침
+      }
+      flush();
+      cho = c;
+    }
+    function vowel(v) {
+      if (cho && jung && jong) {
+        // 받침(겹받침이면 뒤쪽 하나)이 다음 글자의 초성으로 넘어간다
+        var sp = JONG_SPLIT[jong], carry;
+        if (sp) { jong = sp[0]; carry = sp[1]; } else { carry = jong; jong = ''; }
+        flush();
+        cho = carry; jung = v;
+        return;
+      }
+      if (jung) {
+        if (JUNG_PAIR[jung + v]) { jung = JUNG_PAIR[jung + v]; return; }             // 겹모음
+        flush();
+      }
+      jung = v;
+    }
+    function feed(j) {
+      var keys, k;
+      if (JUNG.indexOf(j) >= 0) {
+        keys = JUNG_SPLIT[j] || j;
+        for (k = 0; k < keys.length; k++) vowel(keys[k]);
+      } else {
+        keys = JONG_SPLIT[j] || j;
+        for (k = 0; k < keys.length; k++) consonant(keys[k]);
+      }
+    }
+
+    var s = raw.normalize ? raw.normalize('NFC') : raw;
+    var i;
+    for (i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i);
+      if (code >= 0xAC00 && code <= 0xD7A3) {
+        var n = code - 0xAC00;
+        feed(CHO[Math.floor(n / 588)]);
+        feed(JUNG[Math.floor(n / 28) % 21]);
+        if (n % 28) feed(JONGSEONG[n % 28]);
+      } else if (code >= 0x3131 && code <= 0x3163) {
+        feed(s[i]);
+      } else if (isPartialHangul(code)) {
+        flush();
+        out.push({ ch: s[i], syl: false });
+      } else {
+        flush();                        // 공백·영문·숫자 등은 조합을 끊고 버린다
+      }
+    }
+    flush();
+
+    var syls = [], pending = '';
+    for (i = 0; i < out.length; i++) {
+      if (out[i].syl) { syls.push(out[i].ch); pending = ''; }
+      else pending += out[i].ch;
+    }
+    return { syls: syls, pending: pending.slice(-2) };
   }
 
-  /* ---------- next-cell consonant preview ---------- */
-  // Tracks which cell is currently showing a preview so we can restore it.
-  var previewCell = null; // { r, c, prevText }
+  /* ---------- typing run ----------
+     한 번의 "입력 run" = 칸을 고른 뒤 다른 칸을 고르기 전까지 이어서 친 글자들.
+     run 동안 hidden input의 value는 절대 건드리지 않고(키보드 조합 상태 보호),
+     value 전체를 run 시작 칸부터 차례로 칸에 비춘다. */
+  var MAX_BUFFER = 48;        // 단어 끝을 넘겨 계속 치는 경우의 안전 상한
+  var composing = false;      // compositionstart ~ compositionend
+  var run = null;             // { pl, start, slots, cells: [{ch, settled}], orig: {}, pendingIdx }
+  var resetting = false;      // resetRun이 value를 비우는 동안 동기적으로 끼어드는 input/compositionend 무시
+  var previewCell = null;     // 받침 미리 보기를 띄운 다음 칸 { r, c }
+  var lastBackspaceAt = -1e9; // keydown에서 Backspace를 처리한 시각 (beforeinput 중복 방지)
 
   function clearPreview() {
     if (!previewCell) return;
     var pd = getCellDiv(previewCell.r, previewCell.c);
-    if (pd) {
-      var ps = pd.querySelector('.cell-char');
-      if (ps) {
-        ps.textContent = previewCell.prevText;
-        ps.classList.remove('cell-char-preview');
-      }
+    var ps = pd && pd.querySelector('.cell-char');
+    if (ps) {
+      ps.textContent = state.userAnswers[previewCell.r][previewCell.c] || '';
+      ps.classList.remove('cell-char-preview');
     }
     previewCell = null;
   }
@@ -66,12 +149,6 @@
     hintsUsed:       0,
     fullyRevealed:   false   // true after 정답(reveal-all) — blocks win modal/score
   };
-
-  function isHangulSyllable(ch) {
-    if (!ch) return false;
-    var code = ch.codePointAt(0);
-    return code >= 0xAC00 && code <= 0xD7A3;
-  }
 
   function isModalOpen() {
     return !resultModal.classList.contains('hidden');
@@ -100,6 +177,10 @@
      INIT
      ===================================================== */
   function init() {
+    // 이전 판의 입력 run은 버린다 (새 격자에 옛 좌표로 쓰지 않도록)
+    run = null;
+    previewCell = null;
+
     var words = selectWords(SAJASUNGO_DATA, 6);
     var cw = generateCrossword(words);
     var tries = 0;
@@ -273,6 +354,7 @@
   }
 
   function selectCellAt(r, c) {
+    resetRun(false);   // 칸이 바뀌면 새 입력 run
     var acrossPl = getPlacementAt(r, c, 'across');
     var downPl   = getPlacementAt(r, c, 'down');
     if (!acrossPl && !downPl) {
@@ -371,7 +453,7 @@
      ===================================================== */
 
   // Reposition input over the active cell — safe to call mid-composition
-  // (CSS geometry only; does not restart focus or disrupt Samsung IME state).
+  // (CSS geometry only; does not restart focus or disrupt IME state).
   function repositionInput() {
     if (!hiddenInput) return;
     var cellDiv = (state.activeRow >= 0) ? getCellDiv(state.activeRow, state.activeCol) : null;
@@ -384,189 +466,204 @@
     }
   }
 
-  // Full reset — only for user-initiated focus (tap, clue click, button).
-  // Clears stale composition state so each new cell starts clean.
-  function focusHidden() {
+  // 사용자가 칸·힌트·버튼을 직접 눌렀을 때만 호출한다. 진행 중인 입력 run을 확정하고 버퍼를 비운다.
+  // advance=true: 방금 친 글자 칸에 커서가 있으면 다음 칸으로 옮긴다 (확인·힌트·Enter 뒤 이어 치기).
+  function focusHidden(advance) {
     if (!hiddenInput) return;
-    isComposing = false;
-    pendingComposition = false;
-    sessionCommittedCount = 0;
-    hiddenInput.value = '';
+    resetRun(advance === true);
     repositionInput();
     hiddenInput.focus({ preventScroll: true });
   }
 
-  hiddenInput.addEventListener('compositionstart', function () {
-    if (isModalOpen()) { hiddenInput.value = ''; return; }
-    isComposing = true;
-    sessionCommittedCount = 0;
-  });
+  /* ---------- typing run: hidden input value → cells ---------- */
+  function runPos(i) {
+    var k = run.start + i, pl = run.pl;
+    return pl.direction === 'across' ? { r: pl.row, c: pl.col + k } : { r: pl.row + k, c: pl.col };
+  }
 
-  // compositionupdate: show the character being composed in real-time.
-  // Smart behaviour: if the IME produces 2 chars (e.g. "깃" → "기" + "ㅅ"),
-  // the first char is the completed syllable for the current cell and the
-  // trailing consonant is a preview shown faintly in the NEXT cell.
-  hiddenInput.addEventListener('compositionupdate', function (e) {
-    var data = e.data || '';
-    if (!data) return;
+  function beginRun() {
+    var r = state.activeRow, c = state.activeCol, cw = state.crossword;
+    if (r < 0 || c < 0 || !cw || !cw.grid[r] || cw.grid[r][c].char === null) return false;
+    var pl = activePlacement() || { direction: 'across', row: r, col: c, word: ' ' };
+    var start = pl.direction === 'across' ? c - pl.col : r - pl.row;
+    run = { pl: pl, start: start, slots: pl.word.length - start, cells: [], orig: {}, pendingIdx: -1 };
+    return true;
+  }
+
+  function writeRunCell(i, w) {
+    var p = runPos(i), r = p.r, c = p.c, d = getCellDiv(r, c), key = r + ',' + c;
+    // 이 run이 처음 건드리는 칸이면 원래 내용을 기억해 둔다 (eraseRunCell에서 복원 여부를 정한다)
+    if (!run.orig[key]) {
+      run.orig[key] = {
+        ch: state.userAnswers[r][c],
+        revealed: state.revealed[r][c],
+        correct: !!(d && d.classList.contains('correct'))
+      };
+    }
+    // revealed 칸도 입력 허용 — 직접 타이핑하면 revealed를 해제해 채점이 정직하게 이뤄지도록 함
+    if (state.revealed[r][c]) {
+      state.revealed[r][c] = false;
+      if (d) d.classList.remove('revealed');
+    }
+    state.userAnswers[r][c] = w.ch;
+    setCellChar(r, c, w.ch);
+    if (!d) return;
+    d.classList.remove('correct', 'wrong');
+    if (w.ch === state.crossword.grid[r][c].char) {
+      // 조합 중인 글자는 받침이 붙었다 떨어지며 바뀔 수 있다 → 단어의 마지막 칸이 아니면 확정된 뒤에 표시
+      if (w.settled || i === run.slots - 1) d.classList.add('correct');
+    } else if (w.settled && run.orig[key].correct) {
+      d.classList.add('wrong');   // 정답이던 칸을 틀린 글자로 덮어쓰면 즉시 빨강으로 경고
+    }
+  }
+
+  // Backspace로 친 글자가 사라진 칸: 이 run이 덮어쓰기 전에 정답(초록)이나 힌트 글자가 있었으면 그 글자를 되돌리고
+  // (잘못 누른 글자를 지우다 같이 날아가지 않도록), 그 밖의 예전 입력은 그냥 비운다.
+  function eraseRunCell(i) {
+    var p = runPos(i), r = p.r, c = p.c, d = getCellDiv(r, c);
+    var o = run.orig[r + ',' + c];
+    var keep = !!o && (o.revealed || o.correct);
+    state.userAnswers[r][c] = keep ? o.ch : '';
+    state.revealed[r][c] = keep && o.revealed;
+    setCellChar(r, c, keep ? o.ch : '');
+    if (!d) return;
+    d.classList.remove('wrong');
+    d.classList.toggle('correct', keep && o.correct);
+    d.classList.toggle('revealed', keep && o.revealed);
+  }
+
+  function restorePendingCell() {
+    if (!run || run.pendingIdx < 0) return;
+    var p = runPos(run.pendingIdx);
+    setCellChar(p.r, p.c, state.userAnswers[p.r][p.c] || '');
+    run.pendingIdx = -1;
+  }
+
+  // hidden input의 현재 value를 칸에 반영한다. 몇 번을 불러도 결과가 같다(멱등).
+  function syncFromInput() {
+    if (resetting) return;
+    if (isModalOpen()) { resetRun(false); return; }
+    var raw = hiddenInput.value || '';
+    if (raw.length > MAX_BUFFER) { resetRun(false); return; }
+    var parsed = parseHangulBuffer(raw);
+    if (!run) {
+      if (!parsed.syls.length && !parsed.pending) {
+        if (raw && !composing) hiddenInput.value = '';   // 한글이 없는 입력(영문·숫자·공백)은 버린다
+        return;
+      }
+      if (!beginRun()) return;
+    }
+    clearPreview();
+    restorePendingCell();
+
+    var syls = parsed.syls, slots = run.slots, want = [], i;
+    // 뒤에 낱자모(ㄱ, ㅏ …)가 따로 붙었으면 앞 글자는 확정이다. 천지인의 ㆍ 같은 중간 문자는
+    // 앞 글자의 받침을 끌고 갈 수 있어(간ㆍ → 가너) 확정으로 보지 않는다.
+    var firmPending = /^[\u3131-\u3163]+$/.test(parsed.pending);
+    var n = Math.min(syls.length, slots);
+    for (i = 0; i < n; i++) {
+      // 단어 끝을 넘겨 치면 마지막 칸이 가장 최근 글자를 보여 준다 (Backspace로 되돌릴 수 있음)
+      var overflow = (i === slots - 1 && syls.length > slots);
+      var isLast = overflow || i === syls.length - 1;
+      want.push({ ch: overflow ? syls[syls.length - 1] : syls[i], settled: !isLast || firmPending });
+    }
+    for (i = 0; i < want.length; i++) {
+      var prev = run.cells[i];
+      if (!prev || prev.ch !== want[i].ch || prev.settled !== want[i].settled) writeRunCell(i, want[i]);
+    }
+    for (i = want.length; i < run.cells.length; i++) eraseRunCell(i);   // Backspace로 줄어든 만큼 비운다
+    run.cells = want;
+
+    var cursor;
+    if (parsed.pending) {
+      // 아직 음절이 안 된 자모는 들어갈 칸에 표시만 한다 (state에는 저장하지 않음)
+      cursor = Math.min(want.length, slots - 1);
+      var q = runPos(cursor);
+      setCellChar(q.r, q.c, parsed.pending);
+      run.pendingIdx = cursor;
+    } else {
+      cursor = Math.max(want.length - 1, 0);
+      if (want.length && cursor + 1 < slots) {
+        // 조합 중인 글자의 받침은 다음 글자의 초성이 될 수 있다 → 다음 칸에 흐리게 미리 보기
+        var jong = JONGSEONG[(want[cursor].ch.charCodeAt(0) - 0xAC00) % 28];
+        if (JONG_SPLIT[jong]) jong = JONG_SPLIT[jong][1];   // 겹받침은 뒤쪽 하나만 넘어간다
+        var np = runPos(cursor + 1);
+        var ns = jong && getCellDiv(np.r, np.c) && getCellDiv(np.r, np.c).querySelector('.cell-char');
+        if (ns) {
+          previewCell = np;
+          ns.textContent = jong;
+          ns.classList.add('cell-char-preview');
+        }
+      }
+    }
+    var pos = runPos(cursor);
+    if (pos.r !== state.activeRow || pos.c !== state.activeCol) {
+      state.activeRow = pos.r;
+      state.activeCol = pos.c;
+      refreshHighlights();
+      repositionInput();  // re-anchor IME without resetting composition state
+    }
+    if (!want.length && !parsed.pending) run = null;   // 다 지웠으면 run 종료 — 다음 입력은 현재 칸에서 새로 시작
+  }
+
+  // 입력 run을 끝낸다: 마지막 글자를 확정하고 버퍼(value)를 비운다.
+  // 칸을 옮기거나 버튼을 누르는 등 "사용자가 직접 한 동작"에서만 호출할 것 —
+  // 타이핑 도중에 value를 바꾸면 키보드의 조합 상태가 끊겨 받침이 붙지 않는다.
+  function resetRun(advance) {
+    clearPreview();
+    if (run) {
+      restorePendingCell();
+      var lastI = run.cells.length - 1;
+      if (lastI >= 0) {
+        var lastCell = run.cells[lastI];
+        if (!lastCell.settled) { lastCell.settled = true; writeRunCell(lastI, lastCell); }
+        var lp = runPos(lastI);
+        if (advance && lastI + 1 < run.slots && lp.r === state.activeRow && lp.c === state.activeCol) {
+          var np = runPos(lastI + 1);
+          state.activeRow = np.r;
+          state.activeCol = np.c;
+          refreshHighlights();
+        }
+      }
+      run = null;
+    }
+    if (hiddenInput.value !== '') {
+      resetting = true;
+      try { hiddenInput.value = ''; } finally { resetting = false; }
+    }
+    composing = false;   // value를 비우면 조합도 끝난다 — compositionend를 안 보내는 경우 대비
+  }
+
+  hiddenInput.addEventListener('compositionstart', function () { composing = true; });
+  hiddenInput.addEventListener('blur', function () { composing = false; });
+  // 조합 이벤트의 data는 키보드마다 제각각이라 쓰지 않는다. 항상 value가 기준.
+  hiddenInput.addEventListener('compositionend', function () { composing = false; syncFromInput(); });
+  // iOS 한글 키보드는 composition 이벤트 없이 input만 보낸다 → 모든 input에서 동기화
+  hiddenInput.addEventListener('input', function () { syncFromInput(); });
+
+  // 버퍼가 빈 상태의 Backspace: 현재 칸을 지우고, 이미 비어 있으면 앞 칸으로 이동하며 지운다
+  function deleteAtCursor() {
+    resetRun(false);
     var r = state.activeRow, c = state.activeCol;
     if (r < 0 || c < 0) return;
-    var cw = state.crossword;
-    if (!cw || !cw.grid[r] || cw.grid[r][c].char === null) return;
-
-    // Clear any previous next-cell preview
-    clearPreview();
-
-    if (data.length === 1) {
-      // Normal: single syllable in progress (e.g. "기", "깃")
-      // Show just the first char of the current composing data
-      setCellChar(r, c, data[0]);
-
-      // Check if the syllable has a jongseong that could become onset of next char.
-      // We show it as a faint preview in the next cell.
-      var code = data.charCodeAt(0) - 0xAC00;
-      if (code >= 0 && code < 11172) {
-        var jong = JONGSEONG[code % 28];
-        if (jong) {
-          // Find next cell coords
-          var pl = getPlacementAt(r, c, state.activeDirection);
-          if (pl) {
-            var idx = pl.direction === 'across' ? c - pl.col : r - pl.row;
-            if (idx + 1 < pl.word.length) {
-              var nr = pl.direction === 'across' ? r : r + 1;
-              var nc = pl.direction === 'across' ? c + 1 : c;
-              var nd = getCellDiv(nr, nc);
-              if (nd && cw.grid[nr] && cw.grid[nr][nc].char !== null) {
-                var ns = nd.querySelector('.cell-char');
-                if (ns) {
-                  previewCell = { r: nr, c: nc, prevText: ns.textContent };
-                  ns.textContent = jong;
-                  ns.classList.add('cell-char-preview');
-                }
-              }
-            }
-          }
-        }
-      }
+    if (state.userAnswers[r][c]) {
+      state.userAnswers[r][c] = '';
+      setCellChar(r, c, '');
+      var d = getCellDiv(r, c);
+      if (d) d.classList.remove('correct', 'wrong');
     } else {
-      // Samsung-style multi-syllable session: data has N chars where the first
-      // N-1 are already-complete syllables and the last is still in progress.
-      // Commit the leading complete syllables immediately so the cursor advances
-      // in real time. sessionCommittedCount prevents double-commits on subsequent
-      // compositionupdate calls within the same session.
-      for (var k = sessionCommittedCount; k < data.length - 1; k++) {
-        var ch = data[k];
-        if (isJamo(ch)) break;
-        // Temporarily clear isComposing so commitChar's guard lets it through.
-        // repositionInput (called inside advanceCursor) re-anchors without
-        // calling .focus(), so the ongoing composition is not interrupted.
-        isComposing = false;
-        commitChar(ch);
-        isComposing = true;
-        sessionCommittedCount++;
-      }
-      // Display the trailing char (still composing) at the now-current active cell
-      var lastCh = data[data.length - 1];
-      var r2 = state.activeRow, c2 = state.activeCol;
-      if (r2 >= 0 && c2 >= 0 && cw.grid[r2] && cw.grid[r2][c2].char !== null) {
-        setCellChar(r2, c2, lastCh);
-        // Jongseong preview for next cell (mirrors the length===1 path above)
-        if (!isJamo(lastCh)) {
-          var code2 = lastCh.charCodeAt(0) - 0xAC00;
-          if (code2 >= 0 && code2 < 11172) {
-            var jong2 = JONGSEONG[code2 % 28];
-            if (jong2) {
-              var pl2 = getPlacementAt(r2, c2, state.activeDirection);
-              if (pl2) {
-                var idx2 = pl2.direction === 'across' ? c2 - pl2.col : r2 - pl2.row;
-                if (idx2 + 1 < pl2.word.length) {
-                  var nnr = pl2.direction === 'across' ? r2 : r2 + 1;
-                  var nnc = pl2.direction === 'across' ? c2 + 1 : c2;
-                  var nnd = getCellDiv(nnr, nnc);
-                  if (nnd && cw.grid[nnr] && cw.grid[nnr][nnc].char !== null) {
-                    var nns = nnd.querySelector('.cell-char');
-                    if (nns) {
-                      previewCell = { r: nnr, c: nnc, prevText: nns.textContent };
-                      nns.textContent = jong2;
-                      nns.classList.add('cell-char-preview');
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
+      moveToPrev(r, c);
     }
-  });
+  }
 
-  // compositionend: full Korean syllable (e.g. '천') is ready — commit it
-  hiddenInput.addEventListener('compositionend', function (e) {
-    clearPreview();
-    isComposing        = false;
-    pendingComposition = true;
-    var inputVal = (this.value || '').replace(/[\s﻿]/g, '');
-    var eData    = (e.data    || '').replace(/[\s﻿]/g, '');
-    // this.value checked first: Samsung keyboard puts only jamo in e.data
-    // but always has the assembled syllable in value.
-    var finalData = inputVal || eData;
-    this.value = '';
+  var NAV_KEYS = { Tab: 1, Enter: 1, ArrowRight: 1, ArrowLeft: 1, ArrowUp: 1, ArrowDown: 1 };
 
-    if (finalData.length > sessionCommittedCount) {
-      // Commit only the chars that compositionupdate did NOT already commit.
-      // Example: Samsung sends compositionend("심기"), sessionCommittedCount=1
-      // → remaining="기" → commit "기" to cell 2. ✓
-      var remaining = finalData.slice(sessionCommittedCount);
-      var ch = extractCommitChar(remaining);
-      if (ch) {
-        commitChar(ch);
-      } else {
-        // remaining is pure jamo: restore display from state
-        var r = state.activeRow, c = state.activeCol;
-        if (r >= 0 && c >= 0) setCellChar(r, c, state.userAnswers[r][c] || '');
-      }
-    } else {
-      // finalData is empty OR all chars were already committed during compositionupdate
-      // (e.g. Samsung fires compositionend("심") when sessionCommittedCount=1,
-      //  or fires compositionend("") on session boundary).
-      // Check the active cell: if it shows a preview syllable that was never saved
-      // to state.userAnswers (e.g. "기" from compositionupdate), commit it now.
-      var r = state.activeRow, c = state.activeCol;
-      if (r >= 0 && c >= 0) {
-        var previewDiv = getCellDiv(r, c);
-        var previewSpan = previewDiv && previewDiv.querySelector('.cell-char');
-        var displayed = previewSpan ? previewSpan.textContent : '';
-        if (displayed && !isJamo(displayed)
-            && displayed !== (state.userAnswers[r][c] || '')) {
-          commitChar(displayed);
-        } else {
-          setCellChar(r, c, state.userAnswers[r][c] || '');
-        }
-      }
-    }
-    sessionCommittedCount = 0;
-    Promise.resolve().then(function () { pendingComposition = false; });
-  });
-
-  // input: handle non-IME input (Latin chars, hardware keyboard, etc.)
-  hiddenInput.addEventListener('input', function (e) {
-    if (isModalOpen()) { this.value = ''; return; }
-    if (isComposing || e.isComposing || pendingComposition) return;
-    var val = this.value;
-    if (!val) return;
-    // Surrogate-aware last codepoint extraction (이모지가 두 UTF-16 단위로 쪼개지지 않도록)
-    var lastIdx = val.length - 1;
-    if (lastIdx > 0) {
-      var prevCode = val.charCodeAt(lastIdx - 1);
-      if (prevCode >= 0xD800 && prevCode <= 0xDBFF) lastIdx -= 1;
-    }
-    var lastCh = String.fromCodePoint(val.codePointAt(lastIdx));
-    // If value ends with jamo the browser is still composing (some keyboards
-    // never fire compositionstart). Don't clear -- let it finish the syllable.
-    if (isJamo(lastCh)) return;
-    this.value = '';
-    commitChar(lastCh);
-  });
+  function handleNavKey(key, shiftKey) {
+    if (isModalOpen() || state.activeRow < 0) return;
+    if (key === 'Tab') cycleWord(shiftKey);
+    else if (key === 'Enter') { focusHidden(true); checkAnswers(); }
+    else navigateArrow(key);
+  }
 
   hiddenInput.addEventListener('keydown', function (e) {
     if (isModalOpen()) {
@@ -575,98 +672,53 @@
       return;
     }
     if (state.activeRow < 0) return;
-    var r = state.activeRow, c = state.activeCol;
+
+    var imeKey = e.keyCode === 229;                    // 키보드(IME)가 가져간 키
+    var midComposition = e.isComposing || composing;
+
+    if (NAV_KEYS[e.key]) {
+      // 조합 중 + 229: 키보드가 글자를 확정한 뒤 같은 키를 한 번 더 보낸다(PC Chrome) → 그때 처리.
+      // 브라우저도 229 키로는 기본 동작(Tab 포커스 이동 등)을 하지 않는다.
+      if (midComposition && imeKey) return;
+      e.preventDefault();                              // Tab이 포커스를 hidden input 밖으로 옮기지 않도록
+      if (midComposition) {
+        // 이 키로 확정되는 글자가 value에 먼저 반영되도록 한 박자 늦춘다
+        var navKey = e.key, navShift = e.shiftKey;
+        setTimeout(function () { handleNavKey(navKey, navShift); }, 0);
+      } else {
+        handleNavKey(e.key, e.shiftKey);
+      }
+      return;
+    }
+
+    // 글자·Backspace 키: 조합 중이면 건드리지 않는다 — 결과는 input 이벤트로 들어온다
+    if (midComposition || imeKey) return;
 
     if (e.key === 'Backspace') {
+      // 버퍼에 글자가 있으면 브라우저가 지우고 input 이벤트로 칸에 반영된다
+      if (hiddenInput.value) return;
       e.preventDefault();
-      if (state.userAnswers[r][c]) {
-        state.userAnswers[r][c] = '';
-        setCellChar(r, c, '');
-        var d = getCellDiv(r, c);
-        if (d) d.classList.remove('correct', 'wrong');
-      } else {
-        moveToPrev(r, c);
-      }
-      return;
-    }
-
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' ||
-        e.key === 'ArrowUp'    || e.key === 'ArrowDown') {
-      e.preventDefault();
-      navigateArrow(e.key);
-      return;
-    }
-
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      cycleWord(e.shiftKey);
-      return;
-    }
-
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      if (!isComposing) {
-        checkAnswers();
-        focusHidden();
-      }
+      lastBackspaceAt = e.timeStamp;
+      deleteAtCursor();
     }
   });
 
-  /* ---------- commit a single character to the active cell ---------- */
-  function commitChar(ch) {
-    if (!ch || !ch.trim()) return;
-    if (isJamo(ch)) return;
-    // 한글 음절(U+AC00-U+D7A3)만 허용 — Latin/숫자/이모지/기호 거절
-    if (!isHangulSyllable(ch)) return;
-    var r = state.activeRow, c = state.activeCol;
-    if (r < 0 || c < 0) return;
-    var cw = state.crossword;
-    if (!cw.grid[r] || cw.grid[r][c].char === null) return;
-    // revealed 칸도 입력 허용.
-    // 직접 타이핑하면 revealed 플래그를 해제하여 정답 채점이 정직하게 이뤄지도록 함.
-    if (state.revealed[r][c]) {
-      state.revealed[r][c] = false;
-      var rd = getCellDiv(r, c);
-      if (rd) rd.classList.remove('revealed');
-    }
+  // Backspace를 key 이벤트 없이 보내는 가상 키보드 대비 (버퍼가 비어 있을 때만)
+  hiddenInput.addEventListener('beforeinput', function (e) {
+    if (e.inputType !== 'deleteContentBackward' || hiddenInput.value) return;
+    if (isModalOpen() || state.activeRow < 0) return;
+    if (e.timeStamp - lastBackspaceAt < 80) return;
+    deleteAtCursor();
+  });
 
-    state.userAnswers[r][c] = ch;
-    setCellChar(r, c, ch);                  // update span display
-    var d = getCellDiv(r, c);
-    if (d) {
-      var wasCorrect = d.classList.contains('correct');
-      d.classList.remove('correct', 'wrong');
-      if (ch === cw.grid[r][c].char) {
-        d.classList.add('correct');
-      } else if (wasCorrect) {
-        // 정답으로 채워진 셀을 틀린 글자로 덮어쓰면 즉시 빨강으로 경고
-        d.classList.add('wrong');
-      }
-    }
-
-    advanceCursor(r, c);
-    // If cursor didn't advance (last cell), ensure display is still correct
-    if (state.activeRow === r && state.activeCol === c) {
-      setCellChar(r, c, ch);
-    }
-  }
-
-  /* ---------- move cursor forward within current word ---------- */
-  function advanceCursor(r, c) {
-    var pl = getPlacementAt(r, c, state.activeDirection);
-    if (!pl) return;
-    var idx = pl.direction === 'across' ? c - pl.col : r - pl.row;
-    if (idx + 1 >= pl.word.length) return;         // already at end of word
-
-    // Direction is fixed from pl.direction — never changes here
-    if (pl.direction === 'across') {
-      state.activeCol = c + 1;
-    } else {
-      state.activeRow = r + 1;
-    }
-    refreshHighlights();
-    repositionInput();  // re-anchor IME without resetting composition state
-  }
+  // 버퍼는 항상 끝에 이어 쓴다 — 하드웨어 키보드로 커서가 중간에 가면 끝으로 되돌린다
+  hiddenInput.addEventListener('keyup', function () {
+    if (composing) return;
+    var len = hiddenInput.value.length;
+    try {
+      if (hiddenInput.selectionStart !== len) hiddenInput.setSelectionRange(len, len);
+    } catch (err) { /* 무시 */ }
+  });
 
   /* ---------- backspace: move cursor back within current word ---------- */
   function moveToPrev(r, c) {
@@ -795,6 +847,7 @@
   }
 
   function revealAll() {
+    resetRun(false);
     state.fullyRevealed = true;
     var cw = state.crossword;
     for (var r = 0; r < cw.height; r++) {
@@ -832,13 +885,14 @@
   /* =====================================================
      BUTTON EVENTS
      ===================================================== */
+  // focusHidden(true)를 먼저 — 조합 중이던 마지막 글자를 확정한 뒤 채점/힌트
   checkBtn.addEventListener('click', function () {
+    focusHidden(true);
     checkAnswers();
-    focusHidden();
   });
   hintBtn.addEventListener('click', function () {
+    focusHidden(true);
     giveHint();
-    focusHidden();
   });
   revealBtn.addEventListener('click', revealAll);
   newGameBtn.addEventListener('click', function () {
@@ -858,10 +912,15 @@
     }
   });
 
-  // touchstart fires before click — ensures keyboard on foldable large screens
+  // touchstart fires before click — ensures keyboard on foldable large screens.
+  // 포커스만 준다: 격자를 손가락으로 밀 때(클릭 없음)도 불리므로 여기서 입력 run을 끊으면
+  // 커서가 방금 친 글자 칸에 남아 다음 글자가 그 칸을 덮어쓴다. run 정리는 click 쪽이 맡는다.
   gridEl.addEventListener('touchstart', function (e) {
     var cell = e.target.closest ? e.target.closest('.cell') : null;
-    if (cell && !cell.classList.contains('black')) focusHidden();
+    if (cell && !cell.classList.contains('black')) {
+      repositionInput();
+      hiddenInput.focus({ preventScroll: true });
+    }
   });
 
   /* =====================================================
